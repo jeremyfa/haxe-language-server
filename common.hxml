@@ -4,4 +4,14 @@
 -cp git/hxparse/src
 -cp git/haxeparser/src
 -cp git/tokentree/src
+-cp git/formatter/src
+-cp git/json2object/src
+-cp git/hxjsonast/src
+# What `-lib` would define for each of them: some of their sources look at it
+-D hxparse
+-D haxeparser
+-D tokentree
+-D formatter
+-D json2object
+-D hxjsonast
 -D message.reporting=pretty

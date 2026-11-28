@@ -22,3 +22,12 @@
 [submodule "git/tokentree"]
 	path = git/tokentree
 	url = https://github.com/HaxeCheckstyle/tokentree.git
+[submodule "git/formatter"]
+	path = git/formatter
+	url = https://github.com/HaxeCheckstyle/haxe-formatter.git
+[submodule "git/json2object"]
+	path = git/json2object
+	url = https://github.com/elnabo/json2object.git
+[submodule "git/hxjsonast"]
+	path = git/hxjsonast
+	url = https://github.com/nadako/hxjsonast.git

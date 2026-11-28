@@ -5,9 +5,14 @@ import hxls.backend.Backend;
 import hxls.core.compiler.CompilerSession;
 import hxls.core.features.DeterminePackageFeature;
 import hxls.core.features.Diagnostics;
+import hxls.core.features.FormattingFeature;
 import hxls.core.features.HoverFeature;
 import hxls.core.features.Navigation;
+import hxls.core.features.SelectionRangeFeature;
 import hxls.core.features.SignatureHelpFeature;
+import hxls.core.features.WorkspaceSymbolsFeature;
+import hxls.core.features.documentSymbols.DocumentSymbolsFeature;
+import hxls.core.features.foldingRange.FoldingRangeFeature;
 import hxls.core.features.completion.CompletionFeature;
 import hxls.core.util.Fields;
 import hxls.core.workspace.Document;
@@ -74,6 +79,8 @@ class Server {
     public final determinePackage:DeterminePackageFeature;
 
     public final navigation:Navigation;
+
+    public final formatting:FormattingFeature;
 
     /** The features that need to know the client: made when it initializes the server. */
     public var completion(default, null):Null<CompletionFeature> = null;
@@ -161,6 +168,10 @@ class Server {
         diagnostics = new Diagnostics(this);
         determinePackage = new DeterminePackageFeature(this);
         navigation = new Navigation(this);
+        formatting = new FormattingFeature(this);
+        new DocumentSymbolsFeature(this);
+        new WorkspaceSymbolsFeature(this);
+        new SelectionRangeFeature(this);
     }
 
     /**
@@ -215,6 +226,7 @@ class Server {
         protocol.onRequest(CompletionRequest.type, completion.onCompletion);
         protocol.onRequest(CompletionResolveRequest.type, completion.onCompletionResolve);
         protocol.onRequest(HoverRequest.type, hover.onHover);
+        new FoldingRangeFeature(this);
         resolve({
             capabilities: capabilities(),
             serverInfo: { name: NAME, version: VERSION }
@@ -241,7 +253,13 @@ class Server {
             typeDefinitionProvider: true,
             implementationProvider: true,
             referencesProvider: true,
-            renameProvider: { prepareProvider: true }
+            renameProvider: { prepareProvider: true },
+            documentSymbolProvider: true,
+            workspaceSymbolProvider: true,
+            foldingRangeProvider: true,
+            selectionRangeProvider: true,
+            documentFormattingProvider: true,
+            documentRangeFormattingProvider: true
         };
     }
 
