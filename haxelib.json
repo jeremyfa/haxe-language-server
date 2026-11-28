@@ -1,0 +1,10 @@
+{
+  "name": "haxe-language-server",
+  "url": "https://github.com/jeremyfa/haxe-language-server",
+  "license": "MIT",
+  "description": "A language server for Haxe, written in Haxe, usable as a command or as a library inside a Haxe program",
+  "version": "0.1.0",
+  "classPath": "src",
+  "contributors": ["jeremyfa"],
+  "dependencies": {}
+}

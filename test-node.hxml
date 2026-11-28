@@ -1,0 +1,10 @@
+common.hxml
+-cp test
+-cp git/utest/src
+-cp git/hxnodejs/src
+--macro allowPackage('sys')
+--macro define('nodejs')
+-D js-es=6
+-main TestMain
+-js bin/test.js
+--cmd node bin/test.js

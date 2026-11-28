@@ -1,0 +1,15 @@
+[submodule "git/haxe-binary"]
+	path = git/haxe-binary
+	url = https://github.com/ceramic-engine/haxe-binary.git
+[submodule "git/hxcpp"]
+	path = git/hxcpp
+	url = https://github.com/ceramic-engine/hxcpp.git
+[submodule "git/hxnodejs"]
+	path = git/hxnodejs
+	url = https://github.com/HaxeFoundation/hxnodejs.git
+[submodule "git/utest"]
+	path = git/utest
+	url = https://github.com/haxe-utest/utest.git
+[submodule "git/language-server-protocol-haxe"]
+	path = git/language-server-protocol-haxe
+	url = https://github.com/vshaxe/language-server-protocol-haxe.git

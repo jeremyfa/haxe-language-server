@@ -1,0 +1,7 @@
+common.hxml
+-cp test
+-cp git/utest/src
+-D HXCPP_CPP17
+-main TestMain
+-cpp build/test-cpp
+--cmd build/test-cpp/TestMain

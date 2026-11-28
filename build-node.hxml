@@ -1,0 +1,8 @@
+common.hxml
+-cp git/hxnodejs/src
+--macro allowPackage('sys')
+--macro define('nodejs')
+-D js-es=6
+--dce full
+-main hxls.Main
+-js bin/server.js

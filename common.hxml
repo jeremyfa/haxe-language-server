@@ -1,0 +1,4 @@
+# What every build of the server shares. No package manager: the libraries are git submodules.
+-cp src
+-cp git/language-server-protocol-haxe/src
+-D message.reporting=pretty

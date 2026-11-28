@@ -1,0 +1,5 @@
+common.hxml
+-main hxls.Main
+-D HXCPP_CPP17
+--dce full
+-cpp build/cpp
