@@ -2,6 +2,7 @@ import haxe.display.FsPath;
 import haxe.ds.ReadOnlyArray;
 import languageServerProtocol.protocol.Protocol;
 import hxls.core.workspace.Document;
+import hxls.core.workspace.Document.DocumentOffsetKind;
 
 using StringTools;
 using hxls.core.display.DotPath;

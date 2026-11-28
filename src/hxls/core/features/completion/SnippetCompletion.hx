@@ -101,7 +101,7 @@ ${accessorPrefix}function set_$${1:name}($${1:name}:$${2:T}):$${2:T} $body');
                 final moduleName = fsPath.withoutDirectory().untilFirstDot();
                 final name = '$${1:$moduleName}';
                 final abstractName = name + '($${2:T})';
-                return new Future(function(resolve) {
+                return new Future(function(resolve, _) {
                     if (isRestOfLineEmpty) {
                         items = [
                             {label: "class", code: 'class $name $body'},

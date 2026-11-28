@@ -36,6 +36,16 @@ typedef PublishedDiagnostic = {
  */
 class Diagnostics {
 
+    public static inline final SortImportsUsingsTitle = "Sort imports/usings";
+
+    public static inline final OrganizeImportsUsingsTitle = "Organize imports/usings";
+
+    public static inline final RemoveUnusedImportUsingTitle = "Remove unused import/using";
+
+    public static inline final RemoveAllUnusedImportsUsingsTitle = "Remove all unused imports/usings";
+
+    public static inline final FixAllTitle = "Fix All";
+
     static inline final METHOD:String = 'display/diagnostics';
 
     final server:Server;
@@ -70,6 +80,22 @@ class Diagnostics {
     public function publishedFor(uri:String):Array<PublishedDiagnostic> {
         final found = published.get(Uri.normalize(uri));
         return found != null ? found : [];
+    }
+
+    /** What the compiler told with a diagnostic of a kind at a range of a document, or null. */
+    public function getArguments<T>(uri:DocumentUri, kind:hxls.core.display.Diagnostic.DiagnosticKind<T>, range:Null<Range>):Null<T> {
+        final wanted:Int = cast kind;
+        for (item in publishedFor(uri.toString())) {
+            if ((item.kind : Int) != wanted) continue;
+            final at = item.diagnostic.range;
+            if (range == null || (at.start.isEqual(range.start) && at.end.isEqual(range.end))) return cast item.args;
+        }
+        return null;
+    }
+
+    /** Everything that is published for a document, with what the compiler told for each. */
+    public function getArgumentsMap(uri:DocumentUri):Array<PublishedDiagnostic> {
+        return publishedFor(uri.toString());
     }
 
     function concerns(document:Document):Bool {

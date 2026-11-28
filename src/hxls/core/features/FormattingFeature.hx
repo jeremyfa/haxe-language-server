@@ -17,8 +17,14 @@ class FormattingFeature {
 
     final server:Server;
 
+    /** The settings that were read last for the files of each folder. */
+    final known:Map<String, FormatterConfig> = new Map();
+
     public function new(server:Server) {
         this.server = server;
+        // Read ahead: what formats a piece of code right away (a code action) finds the settings of an open document
+        server.documents.onOpen.push(document -> if (document.path != null) loadConfig(document.path, _ -> {}));
+        server.documents.onSave.push(document -> if (document.path != null) loadConfig(document.path, _ -> {}));
         server.protocol.onRequest(DocumentFormattingRequest.type, (params, token, resolve, reject) -> format(params.textDocument.uri, null, resolve, reject));
         server.protocol.onRequest(DocumentRangeFormattingRequest.type,
             (params, token, resolve, reject) -> format(params.textDocument.uri, params.range, resolve, reject));
@@ -35,6 +41,12 @@ class FormattingFeature {
             return;
         }
         var folder = haxe.io.Path.directory(path.replace('\\', '/'));
+        final asked = folder;
+        final found = then;
+        then = result -> {
+            known.set(asked, result);
+            found(result);
+        };
         var look:() -> Void = () -> {};
         look = () -> {
             final file = folder + '/' + CONFIG_FILE;
@@ -61,6 +73,15 @@ class FormattingFeature {
         look();
     }
 
+    /** The settings last read for a file, without waiting: the defaults when they were never read. */
+    public function configFor(path:Null<String>):FormatterConfig {
+        if (path != null) {
+            final config = known.get(haxe.io.Path.directory(path.replace('\\', '/')));
+            if (config != null) return config;
+        }
+        return new FormatterConfig();
+    }
+
     function format(uri:DocumentUri, range:Null<Range>, resolve:Array<TextEdit>->Void, reject:ResponseError<NoData>->Void):Void {
         final doc = server.documents.getHaxe(uri);
         if (doc == null) {
@@ -85,7 +106,7 @@ class FormattingFeature {
             if (range != null) {
                 // Whole lines, counted in bytes as the formatter counts
                 replaced = { start: { line: range.start.line, character: 0 }, end: range.end };
-                inputRange = { startPos: byteOffset(doc, doc.offsetAt(replaced.start)), endPos: byteOffset(doc, doc.offsetAt(replaced.end)) };
+                inputRange = { startPos: doc.toByteOffset(doc.offsetAt(replaced.start)), endPos: doc.toByteOffset(doc.offsetAt(replaced.end)) };
             }
             final origin = doc.path != null ? SourceFile(doc.path) : Snippet;
             var result:Result;
@@ -105,11 +126,6 @@ class FormattingFeature {
                     reject(ResponseError.internalError('Formatting is disabled for this file'));
             }
         });
-    }
-
-    /** An offset in the text of a document, counted in bytes of UTF-8. */
-    static function byteOffset(doc:Document, offset:Int):Int {
-        return haxe.io.Bytes.ofString(doc.text.substring(0, offset)).length;
     }
 
 }

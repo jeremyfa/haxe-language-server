@@ -33,10 +33,10 @@ class Navigation {
     public function new(server:Server) {
         this.server = server;
         final protocol = server.protocol;
-        protocol.onRequest(DefinitionRequest.type, onDefinition);
+        protocol.onRequest(DefinitionRequest.type, onGotoDefinition);
         protocol.onRequest(TypeDefinitionRequest.type, onTypeDefinition);
         protocol.onRequest(ImplementationRequest.type, onImplementation);
-        protocol.onRequest(ReferencesRequest.type, onReferences);
+        protocol.onRequest(ReferencesRequest.type, onFindReferences);
         protocol.onRequest(PrepareRenameRequest.type, onPrepareRename);
         protocol.onRequest(RenameRequest.type, onRename);
     }
@@ -60,7 +60,7 @@ class Navigation {
         }, reject.handler());
     }
 
-    function onDefinition(params:TextDocumentPositionParams, token:CancellationToken, resolve:Array<DefinitionLink>->Void, reject:ResponseError<NoData>->Void) {
+    public function onGotoDefinition(params:TextDocumentPositionParams, token:CancellationToken, resolve:Array<DefinitionLink>->Void, reject:ResponseError<NoData>->Void) {
         ask(DisplayMethods.GotoDefinition, params.textDocument.uri, params.position, null, token, reject, (_, resolved) -> resolve(resolved.map(link)));
     }
 
@@ -74,7 +74,7 @@ class Navigation {
             (_, resolved) -> resolve(resolved.map(location -> ({ uri: location.uri, range: location.range } : Location))));
     }
 
-    function onReferences(params:ReferenceParams, token:CancellationToken, resolve:Array<Location>->Void, reject:ResponseError<NoData>->Void) {
+    public function onFindReferences(params:ReferenceParams, token:CancellationToken, resolve:Array<Location>->Void, reject:ResponseError<NoData>->Void) {
         final uri = params.textDocument.uri;
         ask(DisplayMethods.FindReferences, uri, params.position, { kind: 'withBaseAndDescendants' }, token, reject, (_, references) -> {
             final result = references.map(location -> ({ uri: location.uri, range: location.range } : Location));

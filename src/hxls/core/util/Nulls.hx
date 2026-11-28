@@ -19,4 +19,9 @@ class Nulls {
         return value == null ? null : callback(@:nullSafety(Off) (value : T));
     }
 
+    /** Whether the value is there and `condition` holds for it. */
+    public static inline function check<T>(value:Null<T>, condition:(value:T) -> Bool):Bool {
+        return value != null && condition(@:nullSafety(Off) (value : T));
+    }
+
 }

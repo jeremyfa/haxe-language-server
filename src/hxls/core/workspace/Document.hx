@@ -3,6 +3,15 @@ package hxls.core.workspace;
 import hxls.core.syntax.TokenTreeManager;
 import languageServerProtocol.Types;
 
+/** What an offset given to a document counts. */
+enum abstract DocumentOffsetKind(Int) {
+    /** UTF-16 units: an index in the text. */
+    final Utf16;
+
+    /** Bytes of UTF-8: what the tokens of the document count. */
+    final Utf8;
+}
+
 /**
  * A document the client has open: its text as the client sees it, which
  * may differ from the file.
@@ -57,6 +66,7 @@ class Document {
 
     /** Applies the changes of a `textDocument/didChange`, in order. */
     public function update(changes:Array<TextDocumentContentChangeEvent>, version:Int):Void {
+        for (listener in updateListeners.copy()) listener(this, changes, version);
         this.version = version;
         for (change in changes) {
             final range:Null<Range> = Reflect.field(change, 'range');
@@ -100,7 +110,8 @@ class Document {
         return offsets().length;
     }
 
-    public function positionAt(offset:Int):Position {
+    public function positionAt(offset:Int, kind:DocumentOffsetKind = Utf16):Position {
+        if (kind == Utf8) offset = fromByteOffset(offset);
         if (offset < 0) offset = 0;
         else if (offset > text.length) offset = text.length;
         final offsets = offsets();
@@ -125,8 +136,13 @@ class Document {
         return offset < start ? start : (offset > next ? next : offset);
     }
 
-    public function rangeAt(start:Int, end:Int):Range {
-        return { start: positionAt(start), end: positionAt(end) };
+    overload public extern inline function rangeAt(start:Int, end:Int, kind:DocumentOffsetKind = Utf16):Range {
+        return { start: positionAt(start, kind), end: positionAt(end, kind) };
+    }
+
+    /** The range of a position of the parser: its `min` and `max` offsets. */
+    overload public extern inline function rangeAt(pos:haxe.macro.Expr.Position, kind:DocumentOffsetKind = Utf16):Range {
+        return rangeAt(pos.min, pos.max, kind);
     }
 
     /** The text of a line, with the characters that end it. */
@@ -136,8 +152,28 @@ class Document {
         return line == offsets.length - 1 ? text.substring(offsets[line]) : text.substring(offsets[line], offsets[line + 1]);
     }
 
-    public function textIn(range:Range):String {
+    /** The range of the line an offset is in, without the spaces that end it. */
+    public function lineRangeAt(offsetInLine:Int):Range {
+        final start = positionAt(offsetInLine);
+        final line = lineAt(start.line);
+        return { start: { line: start.line, character: 0 }, end: { line: start.line, character: StringTools.rtrim(line).length } };
+    }
+
+    /** The text of a range, or the whole text. */
+    public function textIn(?range:Range):String {
+        if (range == null) return text;
         return text.substring(offsetAt(range.start), offsetAt(range.end));
+    }
+
+    /** Called before each change of the text, with the changes that come. */
+    final updateListeners:Array<(document:Document, changes:Array<TextDocumentContentChangeEvent>, version:Int) -> Void> = [];
+
+    public function addUpdateListener(listener:(document:Document, changes:Array<TextDocumentContentChangeEvent>, version:Int) -> Void):Void {
+        updateListeners.push(listener);
+    }
+
+    public function removeUpdateListener(listener:(document:Document, changes:Array<TextDocumentContentChangeEvent>, version:Int) -> Void):Void {
+        updateListeners.remove(listener);
     }
 
     function get_tokens():Null<TokenTreeManager> {
@@ -174,6 +210,45 @@ class Document {
     public function characterAt(position:Position):String {
         final offset = offsetAt(position);
         return offset < text.length ? text.charAt(offset) : '';
+    }
+
+    /** An offset counted in bytes of UTF-8 (what the tokens of the document count) as an offset in `text`. */
+    public function fromByteOffset(byteOffset:Int):Int {
+        var bytes = 0;
+        var i = 0;
+        final length = text.length;
+        while (i < length && bytes < byteOffset) {
+            final c = StringTools.fastCodeAt(text, i);
+            if (c < 0x80) bytes += 1;
+            else if (c < 0x800) bytes += 2;
+            else if (c >= 0xD800 && c < 0xDC00) {
+                // A pair of units is one character of four bytes
+                bytes += 4;
+                i++;
+            }
+            else bytes += 3;
+            i++;
+        }
+        return i;
+    }
+
+    /** An offset in `text` counted in bytes of UTF-8. */
+    public function toByteOffset(offset:Int):Int {
+        var bytes = 0;
+        var i = 0;
+        final end = offset < text.length ? offset : text.length;
+        while (i < end) {
+            final c = StringTools.fastCodeAt(text, i);
+            if (c < 0x80) bytes += 1;
+            else if (c < 0x800) bytes += 2;
+            else if (c >= 0xD800 && c < 0xDC00) {
+                bytes += 4;
+                i++;
+            }
+            else bytes += 3;
+            i++;
+        }
+        return bytes;
     }
 
     function hasSurrogates():Bool {

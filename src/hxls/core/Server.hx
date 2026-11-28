@@ -3,14 +3,18 @@ package hxls.core;
 import haxe.display.Protocol;
 import hxls.backend.Backend;
 import hxls.core.compiler.CompilerSession;
+import hxls.core.features.CodeLensFeature;
+import hxls.core.features.ColorProviderFeature;
 import hxls.core.features.DeterminePackageFeature;
 import hxls.core.features.Diagnostics;
 import hxls.core.features.FormattingFeature;
 import hxls.core.features.HoverFeature;
+import hxls.core.features.InlayHintFeature;
 import hxls.core.features.Navigation;
 import hxls.core.features.SelectionRangeFeature;
 import hxls.core.features.SignatureHelpFeature;
 import hxls.core.features.WorkspaceSymbolsFeature;
+import hxls.core.features.codeAction.CodeActionFeature;
 import hxls.core.features.documentSymbols.DocumentSymbolsFeature;
 import hxls.core.features.foldingRange.FoldingRangeFeature;
 import hxls.core.features.completion.CompletionFeature;
@@ -59,6 +63,9 @@ class Server {
     /** Asks the package of a file. The name is the one vshaxe sends. */
     public static inline final DeterminePackage = new jsonrpc.Types.RequestType<{fsPath:String}, {pack:String}, NoData>('haxe/determinePackage');
 
+    /** Asks the client to run one of its commands. The name is the one vshaxe handles. */
+    public static inline final ExecuteClientCommand = new jsonrpc.Types.NotificationType<{command:String, arguments:Array<Any>}>('haxe/executeClientCommand');
+
     /** Sent to the client when the state of the compiler changes. */
     public static inline final StatusNotification = new jsonrpc.Types.NotificationType<ServerStatus>('haxe/serverStatus');
 
@@ -88,6 +95,15 @@ class Server {
     public var hover(default, null):Null<HoverFeature> = null;
 
     public var signatureHelp(default, null):Null<SignatureHelpFeature> = null;
+
+    /** What the client can do beyond the protocol, as it told when it initialized the server. */
+    public var experimental(default, null):Null<{?supportedCommands:Array<String>, ?forceCommandResolveSupport:Bool}> = null;
+
+    /** Whether the client has a command of its own (to insert a snippet from a code action, for one). */
+    public function hasClientCommandSupport(command:String):Bool {
+        final commands = Fields.strings(experimental, 'supportedCommands');
+        return commands != null && commands.contains(command);
+    }
 
     /** The package of the file the user is in, as the client last told. */
     public var latestActiveFilePackage:String = '';
@@ -220,6 +236,7 @@ class Server {
         if (config.workspacePath == null && rootUri != null) config.workspacePath = Uri.toPath(rootUri);
         if (config.workspacePath == null && rootPath != null) config.workspacePath = rootPath;
         config.readInitOptions(Fields.get(params, 'initializationOptions'));
+        experimental = cast Fields.path(params, ['initializationOptions', 'experimentalClientCapabilities']);
         final completion = this.completion = new CompletionFeature(this);
         final hover = this.hover = new HoverFeature(this);
         signatureHelp = new SignatureHelpFeature(this);
@@ -227,6 +244,10 @@ class Server {
         protocol.onRequest(CompletionResolveRequest.type, completion.onCompletionResolve);
         protocol.onRequest(HoverRequest.type, hover.onHover);
         new FoldingRangeFeature(this);
+        new CodeActionFeature(this);
+        new CodeLensFeature(this);
+        new InlayHintFeature(this);
+        new ColorProviderFeature(this);
         resolve({
             capabilities: capabilities(),
             serverInfo: { name: NAME, version: VERSION }
@@ -259,7 +280,21 @@ class Server {
             foldingRangeProvider: true,
             selectionRangeProvider: true,
             documentFormattingProvider: true,
-            documentRangeFormattingProvider: true
+            documentRangeFormattingProvider: true,
+            codeActionProvider: {
+                codeActionKinds: [
+                    CodeActionKind.QuickFix,
+                    CodeActionKind.SourceOrganizeImports,
+                    CodeActionFeature.SourceSortImports,
+                    CodeActionKind.RefactorExtract,
+                    CodeActionKind.RefactorRewrite,
+                    CodeActionFeature.SourceFixAll
+                ],
+                resolveProvider: true
+            },
+            codeLensProvider: { resolveProvider: false },
+            inlayHintProvider: true,
+            colorProvider: true
         };
     }
 
