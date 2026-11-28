@@ -31,3 +31,6 @@
 [submodule "git/hxjsonast"]
 	path = git/hxjsonast
 	url = https://github.com/nadako/hxjsonast.git
+[submodule "git/hxcs"]
+	path = git/hxcs
+	url = https://github.com/jeremyfa/hxcs.git

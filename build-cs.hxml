@@ -1,0 +1,5 @@
+common.hxml
+-lib hxcs
+-main hxls.Main
+--dce full
+-cs build/cs

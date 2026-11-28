@@ -11,7 +11,7 @@ What the rewrite is after:
   `hxls.backend`, with one implementation for `sys` targets and one for node;
 - usable as a library inside a Haxe program, on a thread of its own or sliced on the caller's loop,
   and as a command over standard input and output;
-- targets: C++ (hxcpp) and JavaScript first, C# after;
+- targets: C++ (hxcpp), JavaScript and C#;
 - compilers: Haxe 4.3 and later. A feature that needs something the compiler does not announce is
   turned off;
 - a reproducible build: every dependency is a git submodule, no package manager.
@@ -50,6 +50,15 @@ that also runs in a browser can hold it and make it only where node is there.
 ./haxe build-cpp.hxml      # build/cpp/Main
 ./haxe test-node.hxml
 ./haxe test-cpp.hxml
+
+# C#: the compiler writes a project, .NET builds and runs it
+./haxe test-cs.hxml
+dotnet build build/test-cs/Project.csproj -c Release
+dotnet build/test-cs/bin/Release/net8.0/Project.dll
 ```
+
+The tests of the whole run a real compiler: the one of `git/haxe-binary`, or the one `HXLS_TEST_HAXE`
+names. `HXLS_TEST_ONLY` takes a pattern of test names, `HXLS_TRACE=1` prints what is asked to the
+compiler and what it answers.
 
 `./haxe` and `./haxelib` run the compiler of `git/haxe-binary`.

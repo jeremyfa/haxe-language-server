@@ -63,12 +63,14 @@ class Session {
     public static function haxePath():String {
         final wanted = Sys.getEnv('HXLS_TEST_HAXE');
         if (wanted != null && wanted != '') return wanted;
-        final folder = switch Sys.systemName() {
+        // Not every target names macOS the same way
+        final system = sys.FileSystem.exists('/System/Library') ? 'Mac' : Sys.systemName();
+        final folder = switch system {
             case 'Mac': 'mac';
             case 'Windows': 'windows';
             case _: #if nodejs js.Node.process.arch == 'arm64' #else false #end ? 'linux-arm64' : 'linux-x86_64';
         }
-        return haxe.io.Path.join([Sys.getCwd(), 'git/haxe-binary', folder, 'haxe', Sys.systemName() == 'Windows' ? 'haxe.exe' : 'haxe']);
+        return haxe.io.Path.join([Sys.getCwd(), 'git/haxe-binary', folder, 'haxe', system == 'Windows' ? 'haxe.exe' : 'haxe']);
     }
 
     public function path(file:String):String {

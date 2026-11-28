@@ -27,7 +27,10 @@ function analyzeHxmlContext(line:String, pos:Position):HxmlContext {
     line = line.substring(0, range.end);
     final parts = ~/\s+/.replace(line.ltrim(), " ").split(" ");
     function findFlag(word) {
-        return HxmlFlags.flatten().find(f -> f.name == word || f.shortName == word || f.deprecatedNames?.contains(word));
+        return HxmlFlags.flatten().find(f -> {
+            final deprecated = f.deprecatedNames;
+            return f.name == word || f.shortName == word || (deprecated != null && deprecated.contains(word));
+        });
     }
     return {
         element: switch parts {

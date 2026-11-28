@@ -86,6 +86,8 @@ class CodeLensFeature {
                     if (statistic.implementers != null) {
                         addRelation("implementation", "s", range, statistic.implementers);
                     }
+                case _:
+                    // Kinds nothing is shown for (a local variable), and the ones a newer compiler may tell
             }
         }
         return actions;

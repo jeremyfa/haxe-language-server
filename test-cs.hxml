@@ -1,0 +1,6 @@
+common.hxml
+-lib hxcs
+-cp test
+-cp git/utest/src
+-main TestMain
+-cs build/test-cs
