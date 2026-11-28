@@ -7,12 +7,15 @@ import hxls.host.StdioHost;
 class Main {
 
     static function main():Void {
-        #if nodejs
+        #if js
         final loop = new Loop(() -> js.lib.Date.now() / 1000);
         new hxls.host.NodeLoop(loop);
         final backend = new hxls.backend.node.NodeBackend(loop);
         final host = new StdioHost(backend, backend.stdio(), loop);
-        host.onExit = code -> js.Node.process.exit(code);
+        host.onExit = code -> {
+            final process = hxls.backend.node.NodeApi.process();
+            if (process != null) process.exit(code);
+        };
         #elseif target.threaded
         final loop = new Loop(haxe.Timer.stamp);
         final runner = new hxls.host.BlockingLoop(loop);

@@ -27,6 +27,21 @@ test                 tests, the same sources run on node and on C++
 git                  dependencies, as submodules
 ```
 
+## Inside a program
+
+The server is a library: add `src` and the class paths of `common.hxml` to a Haxe program, then pick a host.
+
+- `hxls.host.ThreadHost` (targets with threads): the server on a thread of its own. `send` a message, and
+  call `flush` on your thread when `onWake` tells that answers wait.
+- `hxls.host.SlicedHost` (JavaScript): the server on your loop. Call `tick` when `onWake` tells there is
+  work, and again after the delay it answers.
+- `hxls.host.StdioHost`: the server as a process, over standard input and output.
+
+Messages are plain structures of the Language Server Protocol, not JSON text.
+
+The node backend needs no library of externs. It takes the `require` function of node, so a program
+that also runs in a browser can hold it and make it only where node is there.
+
 ## Build
 
 ```

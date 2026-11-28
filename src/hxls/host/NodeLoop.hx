@@ -1,6 +1,7 @@
 package hxls.host;
 
-#if nodejs
+#if js
+import hxls.backend.node.NodeApi;
 import hxls.core.Loop;
 
 /** Runs a loop on the event loop of node: tasks at the next turn, timers with the timers of node. */
@@ -10,7 +11,7 @@ class NodeLoop {
 
     var scheduled:Bool = false;
 
-    var timer:Null<js.node.Timers.Timeout> = null;
+    var timer:Null<Any> = null;
 
     public function new(loop:Loop) {
         this.loop = loop;
@@ -20,13 +21,13 @@ class NodeLoop {
     function wake():Void {
         if (scheduled) return;
         scheduled = true;
-        js.Node.setImmediate(run);
+        NodeApi.setImmediate(run);
     }
 
     function run():Void {
         scheduled = false;
         if (timer != null) {
-            js.Node.clearTimeout(timer);
+            NodeApi.clearTimeout(timer);
             timer = null;
         }
         // A turn of the loop of node is not held longer than this
@@ -37,7 +38,7 @@ class NodeLoop {
         final due = loop.nextDue();
         if (due >= 0) {
             final wait = Math.max(0, due - loop.now());
-            timer = js.Node.setTimeout(() -> {
+            timer = NodeApi.setTimeout(() -> {
                 timer = null;
                 run();
             }, Std.int(wait * 1000) + 1);

@@ -1,6 +1,6 @@
 package hxls.backend.sys;
 
-#if (sys && !nodejs)
+#if sys
 import haxe.io.Bytes;
 import hxls.backend.FileSystem;
 import hxls.backend.Processes;
