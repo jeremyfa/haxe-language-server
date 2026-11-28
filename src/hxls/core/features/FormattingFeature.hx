@@ -20,14 +20,18 @@ class FormattingFeature {
     /** The settings that were read last for the files of each folder. */
     final known:Map<String, FormatterConfig> = new Map();
 
+    /** The folders whose files have an `hxformat.json` above them. */
+    final configured:Map<String, Bool> = new Map();
+
     public function new(server:Server) {
         this.server = server;
         // Read ahead: what formats a piece of code right away (a code action) finds the settings of an open document
         server.documents.onOpen.push(document -> if (document.path != null) loadConfig(document.path, _ -> {}));
         server.documents.onSave.push(document -> if (document.path != null) loadConfig(document.path, _ -> {}));
-        server.protocol.onRequest(DocumentFormattingRequest.type, (params, token, resolve, reject) -> format(params.textDocument.uri, null, resolve, reject));
+        server.protocol.onRequest(DocumentFormattingRequest.type,
+            (params, token, resolve, reject) -> format(params.textDocument.uri, null, params.options, resolve, reject));
         server.protocol.onRequest(DocumentRangeFormattingRequest.type,
-            (params, token, resolve, reject) -> format(params.textDocument.uri, params.range, resolve, reject));
+            (params, token, resolve, reject) -> format(params.textDocument.uri, params.range, params.options, resolve, reject));
     }
 
     /**
@@ -42,6 +46,7 @@ class FormattingFeature {
         }
         var folder = haxe.io.Path.directory(path.replace('\\', '/'));
         final asked = folder;
+        configured.remove(asked);
         final found = then;
         then = result -> {
             known.set(asked, result);
@@ -52,6 +57,7 @@ class FormattingFeature {
             final file = folder + '/' + CONFIG_FILE;
             server.backend.fileSystem.readText(file, text -> {
                 if (text != null) {
+                    configured.set(asked, true);
                     try {
                         config.readConfigFromString(text, file);
                     }
@@ -82,7 +88,13 @@ class FormattingFeature {
         return new FormatterConfig();
     }
 
-    function format(uri:DocumentUri, range:Null<Range>, resolve:Array<TextEdit>->Void, reject:ResponseError<NoData>->Void):Void {
+    /** Whether the settings of a file come from an `hxformat.json`, as last read. */
+    function isConfigured(path:Null<String>):Bool {
+        return path != null && configured.exists(haxe.io.Path.directory(path.replace('\\', '/')));
+    }
+
+    function format(uri:DocumentUri, range:Null<Range>, options:Null<languageServerProtocol.Types.FormattingOptions>, resolve:Array<TextEdit>->Void,
+            reject:ResponseError<NoData>->Void):Void {
         final doc = server.documents.getHaxe(uri);
         if (doc == null) {
             reject.noFittingDocument(uri);
@@ -100,6 +112,12 @@ class FormattingFeature {
             if (tokens == null) {
                 reject.noTokens();
                 return;
+            }
+            // A project that says nothing about formatting keeps the indentation of its editor, not the one of the formatter
+            if (options != null && !isConfigured(path)) {
+                final size = options.tabSize > 0 ? options.tabSize : 4;
+                config.indentation.tabWidth = size;
+                config.indentation.character = options.insertSpaces ? StringTools.rpad('', ' ', size) : 'tab';
             }
             var inputRange:Null<FormatterInputRange> = null;
             var replaced:Range = { start: { line: 0, character: 0 }, end: doc.positionAt(doc.text.length) };

@@ -84,11 +84,12 @@ class SyntaxTest extends utest.Test {
                 Assert.isNull(response.error, response.error != null ? response.error.message : '');
                 final edits = Fields.asArray(response.result) ?? [];
                 Assert.equals(1, edits.length);
+                // No hxformat.json in the project: the indentation is the one the editor asks for
                 if (edits.length == 1) {
-                    Assert.equals('class Main {\n\tstatic function main() {\n\t\ttrace("é");\n\t}\n}\n', Fields.string(edits[0], 'newText'));
+                    Assert.equals('class Main {\n    static function main() {\n        trace("é");\n    }\n}\n', Fields.string(edits[0], 'newText'));
                 }
                 // A text that is already as the formatter writes it is left alone
-                session.change('src/Main.hx', 2, 'class Main {\n\tstatic function main() {\n\t\ttrace("é");\n\t}\n}\n');
+                session.change('src/Main.hx', 2, 'class Main {\n    static function main() {\n        trace("é");\n    }\n}\n');
                 session.request('textDocument/formatting', {
                     textDocument: { uri: session.uri('src/Main.hx') },
                     options: { tabSize: 4, insertSpaces: true }
