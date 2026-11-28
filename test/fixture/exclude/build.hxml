@@ -1,4 +1,4 @@
 -cp src
 -main Main
--D completion-exclude=internal
+-D toplevel-completion-exclude=internal
 --interp

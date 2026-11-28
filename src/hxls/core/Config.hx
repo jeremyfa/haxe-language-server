@@ -148,7 +148,7 @@ class Config {
     }
 
     /** The define of the display arguments that lists packages to leave out of the completion of names. */
-    public static inline final EXCLUDE_DEFINE:String = 'completion-exclude';
+    public static inline final EXCLUDE_DEFINE:String = 'toplevel-completion-exclude';
 
     /** The packages the hxml files of the display arguments leave out, as last read by the compiler session. */
     public var excludedByHxml:Array<String> = [];
@@ -157,7 +157,7 @@ class Config {
      * The packages left out of the completion of names typed on their
      * own (in code, or after `import` and `using` before any dot): the
      * ones of the settings of the user, and the ones the project names
-     * with `-D completion-exclude=first.pack,second`, in its arguments or
+     * with `-D toplevel-completion-exclude=first.pack,second`, in its arguments or
      * in an hxml file they name.
      *
      * A type of such a package is still completed once its package is

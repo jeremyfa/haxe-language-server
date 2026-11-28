@@ -5,7 +5,7 @@ import support.Session;
 import utest.Assert;
 import utest.Async;
 
-/** Packages a project leaves out of the completion of names, with `-D completion-exclude=` in its arguments. */
+/** Packages a project leaves out of the completion of names, with `-D toplevel-completion-exclude=` in its arguments. */
 class ExcludeTest extends utest.Test {
 
     function complete(text:String, line:Int, character:Int, trigger:Null<String>, async:Async, check:(labels:Array<String>, session:Session, done:() -> Void) -> Void) {

@@ -5,6 +5,7 @@ import hxls.backend.Backend;
 import hxls.core.compiler.CompilerSession;
 import hxls.core.features.CodeLensFeature;
 import hxls.core.features.ColorProviderFeature;
+import hxls.core.features.SemanticTokensFeature;
 import hxls.core.features.DeterminePackageFeature;
 import hxls.core.features.Diagnostics;
 import hxls.core.features.FormattingFeature;
@@ -133,6 +134,9 @@ class Server {
 
     /** The progress that is shown for the compiler, when there is one. */
     var compilerProgress:Null<String> = null;
+
+    /** Whether the client was told to ask again for what the typed code tells, since the compiler is ready. */
+    var typedRefreshed:Bool = false;
 
     public function new(backend:Backend, loop:Loop) {
         this.backend = backend;
@@ -270,6 +274,7 @@ class Server {
         new CodeLensFeature(this);
         new InlayHintFeature(this);
         new ColorProviderFeature(this);
+        new SemanticTokensFeature(this);
         resolve({
             capabilities: capabilities(),
             serverInfo: { name: NAME, version: VERSION }
@@ -316,6 +321,11 @@ class Server {
             },
             codeLensProvider: { resolveProvider: false },
             inlayHintProvider: true,
+            semanticTokensProvider: {
+                legend: { tokenTypes: SemanticTokensFeature.TYPES, tokenModifiers: SemanticTokensFeature.MODIFIERS },
+                full: true,
+                range: true
+            },
             colorProvider: true
         };
     }
@@ -354,6 +364,17 @@ class Server {
             readDefines();
         }
         if (compiler.state != Ready) definesReadFor = -1;
+        // What is told from the typed code could not be before: the client asks again
+        if (compiler.state == Ready && compiler.cacheBuilt && !typedRefreshed) {
+            typedRefreshed = true;
+            if (Fields.path(clientCapabilities, ['workspace', 'semanticTokens', 'refreshSupport']) == true) {
+                protocol.sendRequest(languageServerProtocol.protocol.SemanticTokens.SemanticTokensRefreshRequest.type, null, _ -> {}, _ -> {});
+            }
+            if (Fields.path(clientCapabilities, ['workspace', 'inlayHint', 'refreshSupport']) == true) {
+                protocol.sendRequest(languageServerProtocol.protocol.InlayHints.InlayHintRefreshRequest.type, null, _ -> {}, _ -> {});
+            }
+        }
+        if (compiler.state != Ready) typedRefreshed = false;
         final status:ServerStatus = switch compiler.state {
             case Stopped: { state: 'stopped' };
             case Starting: { state: 'starting' };

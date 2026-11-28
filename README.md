@@ -48,12 +48,25 @@ A project can keep packages out of the completion of names typed on their own (i
 `import` and `using` before any dot), with a define in its arguments or in an hxml file they name:
 
 ```
--D completion-exclude=clay,backend
+-D toplevel-completion-exclude=clay,backend
 ```
 
 A type of such a package is still completed once its package is typed (`import clay.`), and hover,
 fields after a dot and definition work on it as on any other. The setting `haxe.exclude` of the client
 adds to the list. The compiler does the filtering (the `exclude` of its `initialize`), on Haxe 4.3 and 5.
+
+## Semantic tokens and inlay hints
+
+With a compiler that has the methods `display/semanticTokens` and `display/inlayHints` (the 4.3 of
+`git/haxe-binary`), the server asks it once for a file what its typed code tells:
+
+- semantic tokens (`textDocument/semanticTokens/full` and `/range`): each name colored by what it is, a
+  local, an argument, a field, a method, a type and its kind;
+- inlay hints: the types of the locals, what a function returns, the names of the arguments the values
+  of a call are given to.
+
+With another compiler there are no semantic tokens, and each inlay hint is one hover, as in the
+original server.
 
 ## Build
 

@@ -101,4 +101,119 @@ class CodeActionsTest extends utest.Test {
             }, { inlayHints: { variableTypes: true, parameterNames: true, parameterTypes: false, functionReturnTypes: false, conditionals: false } });
     }
 
+    /** The compiler of the test tells what the names of a file are, and what its code leaves unwritten. */
+    static function compilerTells(session:Session, method:String):Bool {
+        return @:privateAccess session.server.compiler.supports(method);
+    }
+
+    @:timeout(120000)
+    function testInlayHintsOfAFunction(async:Async) {
+        with('import Shape.Circle;\n\nclass Main {\n    static function main() {\n        final circle = make(2);\n        final radius = 3;\n        make(radius);\n    }\n    static function make(radius:Float) {\n        return new Circle(radius);\n    }\n}\n',
+            async, (session, done) -> {
+                session.request('textDocument/inlayHint', {
+                    textDocument: { uri: session.uri('src/Main.hx') },
+                    range: { start: { line: 0, character: 0 }, end: { line: 12, character: 0 } }
+                }, response -> {
+                    Assert.isNull(response.error, response.error != null ? response.error.message : '');
+                    final told = [for (hint in (Fields.asArray(response.result) ?? []))
+                        Fields.int(Fields.get(hint, 'position'), 'line', -1) + ':' + Fields.int(Fields.get(hint, 'position'), 'character', -1) + ' ' + Fields.string(hint, 'label')];
+                    final all = told.join(' | ');
+                    Assert.isTrue(told.contains('4:20 :Circle'), all);
+                    Assert.isTrue(told.contains('5:20 :Int'), all);
+                    Assert.isTrue(told.contains('4:28 radius:'), all);
+                    if (compilerTells(session, 'display/inlayHints')) {
+                        // What a function returns, after its arguments
+                        Assert.isTrue(told.contains('3:26 :Void'), all);
+                        Assert.isTrue(told.contains('8:38 :Circle'), all);
+                        // A value already called as the argument tells nothing more
+                        Assert.equals(0, told.filter(hint -> StringTools.startsWith(hint, '6:13')).length, all);
+                    }
+                    done();
+                });
+            }, { inlayHints: { variableTypes: true, parameterNames: true, parameterTypes: false, functionReturnTypes: true, conditionals: false } });
+    }
+
+    @:timeout(120000)
+    function testNoArgumentNameForAnAssignmentToAProperty(async:Async) {
+        with('class Main {\n    static var size(default, set):Int = 0;\n    static function set_size(value:Int):Int {\n        return size = value;\n    }\n    static function main() {\n        size = 4;\n        set_size(5);\n    }\n}\n',
+            async, (session, done) -> {
+                session.request('textDocument/inlayHint', {
+                    textDocument: { uri: session.uri('src/Main.hx') },
+                    range: { start: { line: 0, character: 0 }, end: { line: 10, character: 0 } }
+                }, response -> {
+                    Assert.isNull(response.error, response.error != null ? response.error.message : '');
+                    final told = [for (hint in (Fields.asArray(response.result) ?? []))
+                        Fields.int(Fields.get(hint, 'position'), 'line', -1) + ':' + Fields.int(Fields.get(hint, 'position'), 'character', -1) + ' ' + Fields.string(hint, 'label')];
+                    if (compilerTells(session, 'display/inlayHints')) {
+                        // The call tells its argument, the assignment that goes through the same function does not
+                        Assert.same(['7:17 value:'], told);
+                    }
+                    done();
+                });
+            }, { inlayHints: { variableTypes: true, parameterNames: true, parameterTypes: false, functionReturnTypes: false, conditionals: false } });
+    }
+
+    @:timeout(120000)
+    function testSemanticTokens(async:Async) {
+        final text = 'import Shape.Circle;\n\nclass Main {\n    static var count:Int = 0;\n    static function main() {\n        final circle = new Circle(2);\n        count = Std.int(circle.area());\n        grow(circle, 3);\n    }\n    static function grow(shape:Circle, by:Float):Shape {\n        return shape.scaled(by);\n    }\n}\n';
+        with(text, async, (session, done) -> {
+            session.request('textDocument/semanticTokens/full', { textDocument: { uri: session.uri('src/Main.hx') } }, response -> {
+                Assert.isNull(response.error, response.error != null ? response.error.message : '');
+                if (!compilerTells(session, 'display/semanticTokens')) {
+                    Assert.isNull(response.result);
+                    done();
+                    return;
+                }
+                final data:Array<Int> = cast (Fields.array(response.result, 'data') ?? []);
+                Assert.equals(0, data.length % 5);
+                final types = hxls.core.features.SemanticTokensFeature.TYPES;
+                final modifiers = hxls.core.features.SemanticTokensFeature.MODIFIERS;
+                final lines = text.split('\n');
+                final told:Array<String> = [];
+                var line = 0;
+                var start = 0;
+                var i = 0;
+                while (i + 4 < data.length) {
+                    if (data[i] != 0) start = 0;
+                    line += data[i];
+                    start += data[i + 1];
+                    final flags = [for (index in 0...modifiers.length) if (data[i + 4] & (1 << index) != 0) modifiers[index]];
+                    told.push(line + ' ' + lines[line].substr(start, data[i + 2]) + ' ' + types[data[i + 3]] + (flags.length > 0 ? ' ' + flags.join(' ') : ''));
+                    i += 5;
+                }
+                final all = told.join(' | ');
+                for (expected in [
+                    '2 Main class declaration',
+                    '3 count property declaration static',
+                    '3 Int class',
+                    '4 main method declaration static',
+                    '5 circle variable declaration readonly',
+                    '5 Circle class',
+                    '6 count property static',
+                    '6 Std class',
+                    '6 int method static',
+                    '6 circle variable readonly',
+                    '6 area method',
+                    '7 grow method static',
+                    '9 shape parameter declaration',
+                    '9 Circle class',
+                    '9 Shape interface',
+                    '10 shape parameter',
+                    '10 scaled method',
+                    '10 by parameter'
+                ]) Assert.isTrue(told.contains(expected), expected + ' in: ' + all);
+                // The tokens of a range are the ones of its lines
+                session.request('textDocument/semanticTokens/range', {
+                    textDocument: { uri: session.uri('src/Main.hx') },
+                    range: { start: { line: 9, character: 0 }, end: { line: 10, character: 0 } }
+                }, ranged -> {
+                    final some:Array<Int> = cast (Fields.array(ranged.result, 'data') ?? []);
+                    Assert.isTrue(some.length > 0 && some.length < data.length, some.length + ' of ' + data.length);
+                    Assert.equals(9, some[0]);
+                    done();
+                });
+            });
+        });
+    }
+
 }

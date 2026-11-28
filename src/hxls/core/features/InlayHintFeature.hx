@@ -1,7 +1,9 @@
 package hxls.core.features;
 
 import haxe.display.Display;
+import hxls.core.compiler.FileAnswers;
 import hxls.core.display.DisplayPrinter;
+import hxls.core.util.Fields;
 import hxls.core.util.Future;
 import jsonrpc.CancellationToken;
 import jsonrpc.ResponseError;
@@ -14,7 +16,14 @@ import tokentree.utils.TokenTreeCheckUtils;
 using tokentree.TokenTreeAccessHelper;
 
 class InlayHintFeature {
+    /**
+     * The method of the compilers that tell, for a whole file, the types and the names
+     * its code leaves unwritten. With another compiler each hint is one hover.
+     */
+    public static inline final METHOD:String = 'display/inlayHints';
+
     final server:Server;
+    final answers:FileAnswers;
     final printer:DisplayPrinter;
     final cache:InlayHintCache;
     final hoverRequests:Array<HoverRequestContext<Any>> = [];
@@ -28,6 +37,7 @@ class InlayHintFeature {
     public function new(server:Server) {
         this.server = server;
 
+        answers = new FileAnswers(server, METHOD);
         cache = new InlayHintCache();
         printer = new DisplayPrinter(true, Qualified, {
             argumentTypeHints: true,
@@ -76,6 +86,25 @@ class InlayHintFeature {
         }
 
         var promises:FuturedInlayHintResults = [];
+        if (answers.supported()) {
+            // One answer of the compiler for the file, in place of one hover for each hint
+            if (inlayHintsVariableTypes || inlayHintsParameterNames || inlayHintsParameterTypes || inlayHintsFunctionReturnTypes) {
+                promises.push(hintsFromCompiler(doc, root, startPos, endPos, token));
+            }
+            if (inlayHintsConditionls) {
+                promises = promises.concat(findAllConditionals(doc, fileName, root, startPos, endPos, token));
+            }
+            Future.all(cast promises).then(function(told:Array<Dynamic>) {
+                var hints:Array<InlayHint> = [];
+                for (hintList in (cast told : Array<Null<Array<InlayHint>>>)) {
+                    if (hintList != null) hints = hints.concat(hintList);
+                }
+                resolve(hints);
+            }).catchError(function(_) {
+                return Future.resolve();
+            });
+            return;
+        }
         if (inlayHintsVariableTypes) {
             promises = promises.concat(findAllVars(doc, fileName, root, startPos, endPos, token));
         }
@@ -170,6 +199,193 @@ class InlayHintFeature {
             promises.push(Future.resolve(cast [hint]));
         }
         return promises;
+    }
+
+    /**
+     * The hints of a range from what the compiler told of the whole file. Where a hint goes is
+     * still read from the tokens (after the name of a variable, after the arguments of a function),
+     * what it tells comes from the typed code.
+     */
+    function hintsFromCompiler(doc:Document, root:TokenTree, startPos:Int, endPos:Int, token:CancellationToken):Future<Array<InlayHint>> {
+        return new Future(function(resolve:(hints:Array<InlayHint>) -> Void, reject) {
+            final revision = doc.revision;
+            answers.get(doc, told -> {
+                final facts = Fields.asArray(told);
+                if (facts == null || token.canceled || doc.revision != revision) {
+                    resolve([]);
+                    return;
+                }
+                final hints:Array<InlayHint> = [];
+                // By the place they start at, in bytes as the tokens count
+                final variables:Map<Int, Any> = [];
+                final returns:Map<Int, Any> = [];
+                for (fact in facts) {
+                    final range:Null<Range> = Fields.get(fact, 'range');
+                    if (range == null) continue;
+                    final from = doc.offsetAt(doc.fromCompilerPosition(range.start));
+                    switch Fields.string(fact, 'kind') {
+                        case 'variable':
+                            variables.set(doc.toByteOffset(from), fact);
+                        case 'return':
+                            returns.set(doc.toByteOffset(from), fact);
+                        case 'argument':
+                            if (!inlayHintsParameterNames && !inlayHintsParameterTypes) continue;
+                            if (from < startPos || from > endPos) continue;
+                            final to = doc.offsetAt(doc.fromCompilerPosition(range.end));
+                            final written = doc.text.substring(from, to);
+                            final name = Fields.string(fact, 'name') ?? '';
+                            // Nothing to tell of a value left out, or of one that is already called as the argument
+                            if (inlayHintsParameterNames && name != '' && written != '_' && written != name) {
+                                hints.push({
+                                    position: doc.positionAt(from),
+                                    label: '$name:',
+                                    kind: Parameter,
+                                    paddingRight: true,
+                                    paddingLeft: false
+                                });
+                            }
+                            if (inlayHintsParameterTypes) {
+                                final type = printed(Fields.get(fact, 'type'));
+                                if (type != null && type != '') {
+                                    hints.push({
+                                        position: doc.positionAt(to),
+                                        label: ' /* $type */',
+                                        kind: Type,
+                                        paddingRight: false,
+                                        paddingLeft: true
+                                    });
+                                }
+                            }
+                        case _:
+                    }
+                }
+                if (inlayHintsVariableTypes) {
+                    for (place in variablePlaces(root, startPos, endPos)) {
+                        final fact = variables.get(place.name.pos.min);
+                        if (fact == null) continue;
+                        final hint = typeHint(doc, printed(Fields.get(fact, 'type')), place.insertPos);
+                        if (hint != null) hints.push(hint);
+                    }
+                }
+                if (inlayHintsFunctionReturnTypes) {
+                    for (pOpen in functionPlaces(root, startPos, endPos)) {
+                        final pClose:Null<TokenTree> = pOpen.access().firstOf(PClose)?.token;
+                        if (pClose == null) continue;
+                        // A method is told at its name, a function written in an expression where it starts
+                        var fact:Null<Any> = null;
+                        var at:Null<TokenTree> = pOpen;
+                        for (_ in 0...3) {
+                            if (at == null || at.pos == null) break;
+                            fact = returns.get(at.pos.min);
+                            if (fact != null) break;
+                            at = at.parent;
+                        }
+                        if (fact == null) continue;
+                        final hint = typeHint(doc, printed(Fields.get(fact, 'type')), pClose.pos.max);
+                        if (hint != null) hints.push(hint);
+                    }
+                }
+                resolve(hints);
+            });
+        });
+    }
+
+    /** A type the compiler told, as it is written. Null for one that is not known yet. */
+    function printed(type:Null<Any>):Null<String> {
+        if (type == null || Fields.string(type, 'kind') == 'TMono') return null;
+        return printer.printType(cast type);
+    }
+
+    function typeHint(doc:Document, type:Null<String>, insertPos:Int):Null<InlayHint> {
+        if (type == null || type == '') return null;
+        final text = ':$type';
+        final position = doc.positionAt(doc.fromByteOffset(insertPos));
+        return {
+            position: position,
+            label: text,
+            kind: Type,
+            textEdits: [
+                {
+                    range: { start: position, end: position },
+                    newText: text
+                }
+            ],
+            paddingRight: false,
+            paddingLeft: true
+        };
+    }
+
+    /** The parentheses of the arguments of the functions that write no return type. */
+    function functionPlaces(root:TokenTree, startPos:Int, endPos:Int):Array<TokenTree> {
+        final all:Array<TokenTree> = root.filterCallback(function(token:TokenTree, _) {
+            if (startPos > token.pos.min || endPos < token.pos.min) return GoDeeper;
+            return switch (token.tok) {
+                case POpen: FoundGoDeeper;
+                default: GoDeeper;
+            }
+        });
+        return all.filter(pOpen -> {
+            if (!TokenTreeCheckUtils.getPOpenType(pOpen).match(Parameter)) return false;
+            if (pOpen.access().parent().firstOf(DblDot).exists()) return false;
+            return !pOpen.access().parent().matches(Kwd(KwdNew)).exists();
+        });
+    }
+
+    /** The names of the variables that write no type, with the place a type would go at. */
+    function variablePlaces(root:TokenTree, startPos:Int, endPos:Int):Array<{name:TokenTree, insertPos:Int}> {
+        final places:Array<{name:TokenTree, insertPos:Int}> = [];
+        var allVars:Array<TokenTree> = root.filterCallback(function(token:TokenTree, _) {
+            if (startPos > token.pos.min) {
+                return GoDeeper;
+            }
+            if (endPos < token.pos.min) {
+                return GoDeeper;
+            }
+            return switch (token.tok) {
+                case Kwd(KwdVar):
+                    FoundGoDeeper;
+                case Kwd(KwdFinal):
+                    if (!token.hasChildren()) {
+                        return SkipSubtree;
+                    }
+                    FoundSkipSubtree;
+                default:
+                    GoDeeper;
+            }
+        });
+        for (v in allVars) {
+            var nameToken:Null<TokenTree> = v.getFirstChild();
+            if (nameToken == null) {
+                continue;
+            }
+            switch (nameToken.tok) {
+                case Question:
+                    nameToken = nameToken.getFirstChild();
+                default:
+            }
+            if (nameToken == null) {
+                continue;
+            }
+            if (nameToken.access().firstOf(DblDot).exists()) {
+                continue;
+            }
+            var insertPos = nameToken.pos.max;
+            var childs = nameToken.children;
+            if (childs != null) {
+                for (child in childs) {
+                    switch (child.tok) {
+                        case At:
+                        case POpen:
+                            var pos = child.getPos();
+                            insertPos = pos.max;
+                        default:
+                            break;
+                    }
+                }
+            }
+            places.push({ name: nameToken, insertPos: insertPos });
+        }
+        return places;
     }
 
     function findAllVars(doc:Document, fileName:String, root:TokenTree, startPos:Int, endPos:Int, token:CancellationToken):FuturedInlayHintResults {
