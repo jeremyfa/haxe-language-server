@@ -1,5 +1,6 @@
 package hxls.core.workspace;
 
+import hxls.core.syntax.TokenTreeManager;
 import languageServerProtocol.Types;
 
 /**
@@ -14,7 +15,7 @@ import languageServerProtocol.Types;
  */
 class Document {
 
-    public final uri:String;
+    public final uri:DocumentUri;
 
     /** The path of the file, or null when the uri is not one of a file. */
     public final path:Null<String>;
@@ -35,12 +36,19 @@ class Document {
     /** Where each line starts in `text`. Computed when asked for, dropped when the text changes. */
     var lineOffsets:Null<Array<Int>> = null;
 
+    /** The tokens of the text and their tree, or null when the text could not be read as Haxe. Built when asked for. */
+    public var tokens(get, never):Null<TokenTreeManager>;
+
+    var builtTokens:Null<TokenTreeManager> = null;
+
+    var tokensTried:Bool = false;
+
     /** Whether the text has a character outside the basic plane, which the compiler and the protocol count differently. */
     var surrogates:Null<Bool> = null;
 
-    public function new(uri:String, languageId:String, version:Int, text:String) {
+    public function new(uri:DocumentUri, languageId:String, version:Int, text:String) {
         this.uri = uri;
-        this.path = Uri.toPath(uri);
+        this.path = Uri.toPath(uri.toString());
         this.languageId = languageId;
         this.version = version;
         this.text = text;
@@ -63,6 +71,8 @@ class Document {
             lineOffsets = null;
             surrogates = null;
         }
+        builtTokens = null;
+        tokensTried = false;
         revision = nextRevision++;
     }
 
@@ -128,6 +138,42 @@ class Document {
 
     public function textIn(range:Range):String {
         return text.substring(offsetAt(range.start), offsetAt(range.end));
+    }
+
+    function get_tokens():Null<TokenTreeManager> {
+        if (!tokensTried) {
+            tokensTried = true;
+            try {
+                builtTokens = TokenTreeManager.create(text);
+            }
+            catch (e:haxe.Exception) {
+                builtTokens = null;
+            }
+        }
+        return builtTokens;
+    }
+
+    /** The range of a position in the text, as the parser tells it: `min` and `max` offsets. */
+    public function rangeOf(pos:haxe.macro.Expr.Position):Range {
+        return rangeAt(pos.min, pos.max);
+    }
+
+    /** The spaces and tabs a line starts with. */
+    public function indentAt(line:Int):String {
+        final content = lineAt(line);
+        var end = 0;
+        while (end < content.length) {
+            final c = StringTools.fastCodeAt(content, end);
+            if (c != ' '.code && c != '\t'.code) break;
+            end++;
+        }
+        return content.substr(0, end);
+    }
+
+    /** The character at a position, or an empty string past the end. */
+    public function characterAt(position:Position):String {
+        final offset = offsetAt(position);
+        return offset < text.length ? text.charAt(offset) : '';
     }
 
     function hasSurrogates():Bool {

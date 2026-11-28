@@ -6,7 +6,7 @@ import utest.Assert;
 class DocumentTest extends utest.Test {
 
     function doc(text:String):Document {
-        return new Document('file:///a/B.hx', 'haxe', 1, text);
+        return new Document(new languageServerProtocol.textdocument.TextDocument.DocumentUri('file:///a/B.hx'), 'haxe', 1, text);
     }
 
     function testPositions() {

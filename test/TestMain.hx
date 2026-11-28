@@ -15,6 +15,8 @@ class TestMain {
         runner.addCase(new hxls.UriTest());
         runner.addCase(new hxls.CompilerFramingTest());
         runner.addCase(new hxls.e2e.DiagnosticsTest());
+        runner.addCase(new hxls.e2e.CompilerMethodsTest());
+        runner.addCase(new hxls.e2e.InteractionTest());
         Report.create(runner);
         runner.run();
     }

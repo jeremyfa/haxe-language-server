@@ -52,8 +52,8 @@ class Diagnostics {
         server.documents.onSave.push(document -> schedule(document, 0));
         server.documents.onChange.push(document -> schedule(document, server.config.diagnosticsDelay));
         server.documents.onClose.push(document -> {
-            cancel(document.uri);
-            clear(document.uri);
+            cancel(document.uri.toString());
+            clear(document.uri.toString());
         });
         server.compiler.onStateChange.push(() -> {
             // Once the compiler is ready, and again once its cache is, since everything it tells may have changed
@@ -88,12 +88,12 @@ class Diagnostics {
 
     function schedule(document:Document, delay:Float):Void {
         if (!concerns(document)) return;
-        cancel(document.uri);
-        if (!server.config.enableDiagnostics) {
-            clear(document.uri);
+        cancel(document.uri.toString());
+        if (!server.config.user.enableDiagnostics) {
+            clear(document.uri.toString());
             return;
         }
-        final key = Uri.normalize(document.uri);
+        final key = Uri.normalize(document.uri.toString());
         final entry = { token: new CancellationToken(), cancelDelay: (null : Null<Cancel>) };
         pending.set(key, entry);
         // Never right away: a document that is opened may be closed in the same breath (a preview)
@@ -105,10 +105,10 @@ class Diagnostics {
 
     function request(document:Document, token:CancellationToken):Void {
         final compiler = server.compiler;
-        final key = Uri.normalize(document.uri);
+        final key = Uri.normalize(document.uri.toString());
         final path = document.path;
         if (path == null || !compiler.isReady() || !compiler.supports(METHOD) || server.config.displayArguments == null
-            || server.documents.get(document.uri) != document) {
+            || server.documents.get(document.uri.toString()) != document) {
             if (pending.get(key) != null && pending.get(key).token == token) pending.remove(key);
             return;
         }
@@ -145,7 +145,7 @@ class Diagnostics {
             publish(uri, list);
             sent.set(uri, true);
         }
-        final own = Uri.normalize(document.uri);
+        final own = Uri.normalize(document.uri.toString());
         if (!sent.exists(own)) clear(own);
     }
 
@@ -294,7 +294,7 @@ class Diagnostics {
         if (matcher.match(error)) {
             final file = matcher.matched(1);
             final line = Std.parseInt(matcher.matched(2));
-            if (line != null && Uri.fromPath(absolute(file)) == Uri.normalize(document.uri)) {
+            if (line != null && Uri.fromPath(absolute(file)) == Uri.normalize(document.uri.toString())) {
                 final endLine = matcher.matched(3) != null ? Std.parseInt(matcher.matched(3)) : line;
                 final from = matcher.matched(4) != null ? Std.parseInt(matcher.matched(4)) : null;
                 final to = matcher.matched(5) != null ? Std.parseInt(matcher.matched(5)) : null;
@@ -308,11 +308,11 @@ class Diagnostics {
                     source: 'haxe',
                     message: matcher.matched(7)
                 };
-                publish(document.uri, [{ diagnostic: diagnostic, kind: CompilerError, args: error }]);
+                publish(document.uri.toString(), [{ diagnostic: diagnostic, kind: CompilerError, args: error }]);
                 return;
             }
         }
-        clear(document.uri);
+        clear(document.uri.toString());
     }
 
     function absolute(file:String):String {

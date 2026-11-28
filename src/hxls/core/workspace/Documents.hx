@@ -23,6 +23,12 @@ class Documents {
         return found != null ? found : byUri.get(Uri.normalize(uri));
     }
 
+    /** The open document of a uri when it is a Haxe one. */
+    public function getHaxe(uri:DocumentUri):Null<Document> {
+        final found = get(uri.toString());
+        return found != null && found.languageId == 'haxe' ? found : null;
+    }
+
     /** The open document of a file, when there is one. */
     public function getByPath(path:String):Null<Document> {
         return byUri.get(Uri.fromPath(path));
@@ -34,7 +40,7 @@ class Documents {
 
     public function didOpen(params:DidOpenTextDocumentParams):Void {
         final item = params.textDocument;
-        final document = new Document(item.uri.toString(), item.languageId, item.version, item.text);
+        final document = new Document(item.uri, item.languageId, item.version, item.text);
         byUri.set(Uri.normalize(item.uri.toString()), document);
         for (listener in onOpen.copy()) listener(document);
     }

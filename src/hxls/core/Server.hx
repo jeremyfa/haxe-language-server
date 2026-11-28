@@ -3,7 +3,11 @@ package hxls.core;
 import haxe.display.Protocol;
 import hxls.backend.Backend;
 import hxls.core.compiler.CompilerSession;
+import hxls.core.features.DeterminePackageFeature;
 import hxls.core.features.Diagnostics;
+import hxls.core.features.HoverFeature;
+import hxls.core.features.SignatureHelpFeature;
+import hxls.core.features.completion.CompletionFeature;
 import hxls.core.util.Fields;
 import hxls.core.workspace.Document;
 import hxls.core.workspace.Documents;
@@ -46,6 +50,9 @@ class Server {
     /** Tells how to run the compiler. The name is the one vshaxe sends. */
     public static inline final DidChangeDisplayServerConfig = new jsonrpc.Types.NotificationType<Any>('haxe/didChangeDisplayServerConfig');
 
+    /** Asks the package of a file. The name is the one vshaxe sends. */
+    public static inline final DeterminePackage = new jsonrpc.Types.RequestType<{fsPath:String}, {pack:String}, NoData>('haxe/determinePackage');
+
     /** Sent to the client when the state of the compiler changes. */
     public static inline final StatusNotification = new jsonrpc.Types.NotificationType<ServerStatus>('haxe/serverStatus');
 
@@ -62,6 +69,18 @@ class Server {
     public final compiler:CompilerSession;
 
     public final diagnostics:Diagnostics;
+
+    public final determinePackage:DeterminePackageFeature;
+
+    /** The features that need to know the client: made when it initializes the server. */
+    public var completion(default, null):Null<CompletionFeature> = null;
+
+    public var hover(default, null):Null<HoverFeature> = null;
+
+    public var signatureHelp(default, null):Null<SignatureHelpFeature> = null;
+
+    /** The package of the file the user is in, as the client last told. */
+    public var latestActiveFilePackage:String = '';
 
     /** A message for the client. */
     public var onMessage:(message:Message) -> Void = _ -> {};
@@ -137,6 +156,24 @@ class Server {
         });
 
         diagnostics = new Diagnostics(this);
+        determinePackage = new DeterminePackageFeature(this);
+    }
+
+    /**
+     * Calls a method of the compiler for a request of the client. When
+     * the params give the text of an open document, the compiler is first
+     * made to forget what it typed of an older text of that file.
+     */
+    public function callHaxe<P, R>(method:HaxeRequestMethod<P, Response<R>>, params:Null<P>, ?token:CancellationToken, resolve:(result:R) -> Void,
+            reject:(error:CompilerError) -> Void, priority:Priority = Normal):Void {
+        final options:RequestOptions = { priority: priority };
+        if (token != null) options.token = token;
+        final path = Fields.string(params, 'file');
+        if (path != null && Fields.get(params, 'contents') != null) {
+            final document = documents.getByPath(path);
+            if (document != null) options.file = { path: path, revision: document.revision };
+        }
+        compiler.call(method, params, options, resolve, reject);
     }
 
     /** A message of the client. Has to be called on the thread of the loop. */
@@ -168,6 +205,12 @@ class Server {
         if (config.workspacePath == null && rootUri != null) config.workspacePath = Uri.toPath(rootUri);
         if (config.workspacePath == null && rootPath != null) config.workspacePath = rootPath;
         config.readInitOptions(Fields.get(params, 'initializationOptions'));
+        final completion = this.completion = new CompletionFeature(this);
+        final hover = this.hover = new HoverFeature(this);
+        signatureHelp = new SignatureHelpFeature(this);
+        protocol.onRequest(CompletionRequest.type, completion.onCompletion);
+        protocol.onRequest(CompletionResolveRequest.type, completion.onCompletionResolve);
+        protocol.onRequest(HoverRequest.type, hover.onHover);
         resolve({
             capabilities: capabilities(),
             serverInfo: { name: NAME, version: VERSION }
@@ -181,7 +224,15 @@ class Server {
                 openClose: true,
                 change: TextDocumentSyncKind.Incremental,
                 save: { includeText: false }
-            }
+            },
+            completionProvider: {
+                triggerCharacters: ['.', '@', ':', ' ', '>', "$"],
+                resolveProvider: true
+            },
+            signatureHelpProvider: {
+                triggerCharacters: ['(', ',']
+            },
+            hoverProvider: true
         };
     }
 

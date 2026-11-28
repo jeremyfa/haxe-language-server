@@ -1,4 +1,7 @@
 # What every build of the server shares. No package manager: the libraries are git submodules.
 -cp src
 -cp git/language-server-protocol-haxe/src
+-cp git/hxparse/src
+-cp git/haxeparser/src
+-cp git/tokentree/src
 -D message.reporting=pretty

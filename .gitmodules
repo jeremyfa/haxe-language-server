@@ -13,3 +13,12 @@
 [submodule "git/language-server-protocol-haxe"]
 	path = git/language-server-protocol-haxe
 	url = https://github.com/vshaxe/language-server-protocol-haxe.git
+[submodule "git/hxparse"]
+	path = git/hxparse
+	url = https://github.com/Simn/hxparse.git
+[submodule "git/haxeparser"]
+	path = git/haxeparser
+	url = https://github.com/HaxeCheckstyle/haxeparser.git
+[submodule "git/tokentree"]
+	path = git/tokentree
+	url = https://github.com/HaxeCheckstyle/tokentree.git

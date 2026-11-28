@@ -304,8 +304,8 @@ class CompilerSession {
         };
         call(new HaxeRequestMethod<Any, Response<Any>>('initialize'), {
             supportsResolve: true,
-            exclude: config.exclude,
-            maxCompletionItems: config.maxCompletionItems
+            exclude: config.user.exclude,
+            maxCompletionItems: config.user.maxCompletionItems
         }, { priority: Startup }, result -> {
             if (started != generation) return;
             final told = Fields.strings(result, 'methods');
@@ -327,7 +327,7 @@ class CompilerSession {
     /** Compiles the project once without writing anything, so that the compiler holds its types. */
     function buildCache(started:Int):Void {
         final display = config.displayArguments;
-        if (!config.buildCompletionCache || display == null) {
+        if (!config.user.buildCompletionCache || display == null) {
             cacheBuilt = true;
             return;
         }
