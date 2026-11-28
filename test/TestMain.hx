@@ -20,6 +20,7 @@ class TestMain {
         runner.addCase(new hxls.e2e.NavigationTest());
         runner.addCase(new hxls.e2e.SyntaxTest());
         runner.addCase(new hxls.e2e.CodeActionsTest());
+        runner.addCase(new hxls.e2e.HxmlTest());
         runner.addCase(new hxls.e2e.HostsTest());
         Report.create(runner);
         runner.run();

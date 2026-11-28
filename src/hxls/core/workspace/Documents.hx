@@ -29,6 +29,12 @@ class Documents {
         return found != null && found.languageId == 'haxe' ? found : null;
     }
 
+    /** The open document of a uri when it is an hxml one. */
+    public function getHxml(uri:DocumentUri):Null<Document> {
+        final found = get(uri.toString());
+        return found != null && (found.languageId == 'hxml' || Uri.hasExtension(uri.toString(), 'hxml')) ? found : null;
+    }
+
     /** The open document of a file, when there is one. */
     public function getByPath(path:String):Null<Document> {
         return byUri.get(Uri.fromPath(path));

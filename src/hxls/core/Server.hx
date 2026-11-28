@@ -63,6 +63,9 @@ class Server {
     /** Asks the package of a file. The name is the one vshaxe sends. */
     public static inline final DeterminePackage = new jsonrpc.Types.RequestType<{fsPath:String}, {pack:String}, NoData>('haxe/determinePackage');
 
+    /** Asks the client for the libraries that can be named after `-lib`. The name is the one vshaxe answers. */
+    public static inline final ListLibraries = new jsonrpc.Types.RequestType<NoData, Array<{name:String}>, NoData>('haxe/listLibraries');
+
     /** Asks the client to run one of its commands. The name is the one vshaxe handles. */
     public static inline final ExecuteClientCommand = new jsonrpc.Types.NotificationType<{command:String, arguments:Array<Any>}>('haxe/executeClientCommand');
 
@@ -103,6 +106,11 @@ class Server {
     public function hasClientCommandSupport(command:String):Bool {
         final commands = Fields.strings(experimental, 'supportedCommands');
         return commands != null && commands.contains(command);
+    }
+
+    /** The version of the compiler that runs, 0.0.0 before it told. */
+    public function haxeVersion():hxls.core.helper.SemVer {
+        return new hxls.core.helper.SemVer(compiler.major, compiler.minor, compiler.patch);
     }
 
     /** The package of the file the user is in, as the client last told. */
@@ -240,9 +248,23 @@ class Server {
         final completion = this.completion = new CompletionFeature(this);
         final hover = this.hover = new HoverFeature(this);
         signatureHelp = new SignatureHelpFeature(this);
-        protocol.onRequest(CompletionRequest.type, completion.onCompletion);
-        protocol.onRequest(CompletionResolveRequest.type, completion.onCompletionResolve);
-        protocol.onRequest(HoverRequest.type, hover.onHover);
+        // Haxe files and hxml files each have their own
+        final hxmlCompletion = new hxls.core.features.hxml.CompletionFeature(this);
+        final hxmlHover = new hxls.core.features.hxml.HoverFeature(this);
+        protocol.onRequest(CompletionRequest.type, (params, token, resolve, reject) -> {
+            if (documents.getHaxe(params.textDocument.uri) != null) completion.onCompletion(params, token, resolve, reject);
+            else if (documents.getHxml(params.textDocument.uri) != null) hxmlCompletion.onCompletion(params, token, resolve, reject);
+            else reject.noFittingDocument(params.textDocument.uri);
+        });
+        protocol.onRequest(CompletionResolveRequest.type, (item, token, resolve, reject) -> {
+            // Only the items of the Haxe completion carry what to resolve them with
+            if (item.data != null) completion.onCompletionResolve(item, token, resolve, reject);
+            else resolve(item);
+        });
+        protocol.onRequest(HoverRequest.type, (params, token, resolve, reject) -> {
+            if (documents.getHxml(params.textDocument.uri) != null) hxmlHover.onHover(params, token, resolve, reject);
+            else hover.onHover(params, token, resolve, reject);
+        });
         new FoldingRangeFeature(this);
         new CodeActionFeature(this);
         new CodeLensFeature(this);
@@ -263,7 +285,7 @@ class Server {
                 save: { includeText: false }
             },
             completionProvider: {
-                triggerCharacters: ['.', '@', ':', ' ', '>', "$"],
+                triggerCharacters: ['.', '@', ':', ' ', '>', "$", '-', '/', '\\', '='],
                 resolveProvider: true
             },
             signatureHelpProvider: {
@@ -314,7 +336,24 @@ class Server {
         }
     }
 
+    /** The defines a compiler of Haxe 5 tells it knows: what the completion of hxml files proposes instead of its own list. */
+    function readDefines():Void {
+        hxls.core.features.hxml.data.Defines.setDefines(null);
+        if (compiler.major < 5 || !compiler.supports('display/defines')) return;
+        compiler.call(new HaxeRequestMethod<Any, Response<Array<haxe.display.Display.Define>>>('display/defines'), { compiler: true, user: true },
+            defines -> hxls.core.features.hxml.data.Defines.setDefines(defines), error -> {
+                if (!error.cancelled) log('The defines of the compiler could not be read: ${error.message}');
+            });
+    }
+
+    var definesReadFor:Int = -1;
+
     function onCompilerStateChange():Void {
+        if (compiler.state == Ready && !compiler.cacheBuilt || compiler.state == Ready && definesReadFor == -1) {
+            definesReadFor = 0;
+            readDefines();
+        }
+        if (compiler.state != Ready) definesReadFor = -1;
         final status:ServerStatus = switch compiler.state {
             case Stopped: { state: 'stopped' };
             case Starting: { state: 'starting' };
