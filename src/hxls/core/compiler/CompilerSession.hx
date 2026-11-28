@@ -298,6 +298,8 @@ class CompilerSession {
         final then = () -> {
             if (started != generation) return;
             readyAt = backend.now();
+            // Known before the state is told: without a cache to build, the session is ready at once
+            cacheBuilt = !config.user.buildCompletionCache || config.displayArguments == null;
             setState(Ready);
             buildCache(started);
             pump();
@@ -327,10 +329,7 @@ class CompilerSession {
     /** Compiles the project once without writing anything, so that the compiler holds its types. */
     function buildCache(started:Int):Void {
         final display = config.displayArguments;
-        if (!config.user.buildCompletionCache || display == null) {
-            cacheBuilt = true;
-            return;
-        }
+        if (cacheBuilt || display == null) return;
         onProgress('Building Cache');
         var args = cwdArguments().concat(['--no-output', '--each', '--no-output']);
         if (major < 5) args = args.concat(['-D', 'message.no-color']);
