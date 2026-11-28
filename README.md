@@ -51,7 +51,8 @@ that also runs in a browser can hold it and make it only where node is there.
 ./haxe test-node.hxml
 ./haxe test-cpp.hxml
 
-# C#: the compiler writes a project, .NET builds and runs it
+# C#: the compiler writes a project, .NET builds and runs it. Needs a compiler of the fork from
+# commit cc11fa0a0 on (a return of a safe navigation was written wrong before)
 ./haxe test-cs.hxml
 dotnet build build/test-cs/Project.csproj -c Release
 dotnet build/test-cs/bin/Release/net8.0/Project.dll
