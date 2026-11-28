@@ -24,6 +24,9 @@ class Session {
     /** The folder of the project the session works on. */
     public final root:String;
 
+    /** What the client of the test tells it can do. */
+    public var capabilities:Any = {};
+
     var nextId:Int = 1;
 
     final responses:Map<Int, (response:ResponseMessage) -> Void> = new Map();
@@ -106,7 +109,7 @@ class Session {
         request('initialize', {
             processId: null,
             rootUri: Uri.fromPath(root),
-            capabilities: {},
+            capabilities: capabilities,
             initializationOptions: { displayServerConfig: server, displayArguments: ['build.hxml'] }
         }, _ -> {
             notify('initialized', {});

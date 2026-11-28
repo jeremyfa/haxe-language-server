@@ -6,6 +6,7 @@ import hxls.core.compiler.CompilerSession;
 import hxls.core.features.DeterminePackageFeature;
 import hxls.core.features.Diagnostics;
 import hxls.core.features.HoverFeature;
+import hxls.core.features.Navigation;
 import hxls.core.features.SignatureHelpFeature;
 import hxls.core.features.completion.CompletionFeature;
 import hxls.core.util.Fields;
@@ -71,6 +72,8 @@ class Server {
     public final diagnostics:Diagnostics;
 
     public final determinePackage:DeterminePackageFeature;
+
+    public final navigation:Navigation;
 
     /** The features that need to know the client: made when it initializes the server. */
     public var completion(default, null):Null<CompletionFeature> = null;
@@ -157,6 +160,7 @@ class Server {
 
         diagnostics = new Diagnostics(this);
         determinePackage = new DeterminePackageFeature(this);
+        navigation = new Navigation(this);
     }
 
     /**
@@ -232,7 +236,12 @@ class Server {
             signatureHelpProvider: {
                 triggerCharacters: ['(', ',']
             },
-            hoverProvider: true
+            hoverProvider: true,
+            definitionProvider: true,
+            typeDefinitionProvider: true,
+            implementationProvider: true,
+            referencesProvider: true,
+            renameProvider: { prepareProvider: true }
         };
     }
 
