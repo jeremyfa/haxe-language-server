@@ -115,21 +115,24 @@ class Loop {
             }
         }
         while (true) {
+            // The length is read under the lock: an empty queue stays the live one, and may grow right after
             #if target.threaded
             lock.acquire();
             final batch = tasks;
-            if (batch.length > 0) tasks = [];
+            final count = batch.length;
+            if (count > 0) tasks = [];
             lock.release();
             #else
             final batch = tasks;
-            if (batch.length > 0) tasks = [];
+            final count = batch.length;
+            if (count > 0) tasks = [];
             #end
-            if (batch.length == 0) return false;
-            for (i in 0...batch.length) {
+            if (count == 0) return false;
+            for (i in 0...count) {
                 runTask(batch[i]);
                 if (budget != null && now() - start >= budget) {
                     // What was not run goes back in front of what was posted meanwhile
-                    final rest = batch.slice(i + 1);
+                    final rest = batch.slice(i + 1, count);
                     if (rest.length > 0) {
                         #if target.threaded
                         lock.acquire();

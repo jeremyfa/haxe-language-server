@@ -29,11 +29,11 @@ class ServerTest extends utest.Test {
     }
 
     function request(id:Int, method:String, ?params:Any):ResponseMessage {
-        final before = sent.length;
         server.handleMessage(({ jsonrpc: '2.0', id: id, method: method, params: params } : RequestMessage));
         loop.runPending();
-        Assert.equals(before + 1, sent.length, 'one response to $method');
-        return cast sent[sent.length - 1];
+        final responses = sent.filter(message -> Reflect.field(message, 'method') == null && Reflect.field(message, 'id') == id);
+        Assert.equals(1, responses.length, 'one response to $method');
+        return cast responses[0];
     }
 
     function notify(method:String, ?params:Any):Void {
@@ -58,6 +58,14 @@ class ServerTest extends utest.Test {
         Assert.isNull(request(2, 'shutdown').error);
         notify('exit');
         Assert.same([0], exits);
+    }
+
+    function testACompilerThatDoesNotStartIsTold() {
+        request(1, 'initialize', { capabilities: {} });
+        notify('initialized', {});
+        final states = [for (message in sent) if (Reflect.field(message, 'method') == 'haxe/serverStatus') (Reflect.field(Reflect.field(message, 'params'), 'state') : String)];
+        Assert.same(['starting', 'failed'], states);
+        Assert.equals(1, sent.filter(message -> Reflect.field(message, 'method') == 'window/showMessage').length);
     }
 
     function testExitWithoutShutdown() {

@@ -12,6 +12,8 @@ class FakeBackend implements Backend implements FileSystem implements Processes 
 
     public var processes(default, null):Processes;
 
+    public var sockets(default, null):Null<hxls.backend.Sockets> = null;
+
     public var time:Float = 0;
 
     public final files:Map<String, String> = new Map();
@@ -33,21 +35,21 @@ class FakeBackend implements Backend implements FileSystem implements Processes 
 
     public function systemName():String return 'Test';
 
-    public function exists(path:String):Bool return files.exists(path);
-
-    public function stat(path:String):Null<FileStat> {
+    public function stat(path:String, callback:(stat:Null<FileStat>) -> Void):Void {
         final text = files.get(path);
-        return text == null ? null : { size: Bytes.ofString(text).length, modified: 0, isDirectory: false };
+        callback(text == null ? null : { size: Bytes.ofString(text).length, modified: 0, isDirectory: false });
     }
 
-    public function readText(path:String):Null<String> return files.get(path);
-
-    public function readBytes(path:String):Null<Bytes> {
-        final text = files.get(path);
-        return text == null ? null : Bytes.ofString(text);
+    public function readText(path:String, callback:(text:Null<String>) -> Void):Void {
+        callback(files.get(path));
     }
 
-    public function readDirectory(path:String):Null<Array<String>> {
+    public function readBytes(path:String, callback:(bytes:Null<Bytes>) -> Void):Void {
+        final text = files.get(path);
+        callback(text == null ? null : Bytes.ofString(text));
+    }
+
+    public function readDirectory(path:String, callback:(names:Null<Array<String>>) -> Void):Void {
         final prefix = StringTools.endsWith(path, '/') ? path : path + '/';
         final result:Array<String> = [];
         for (file in files.keys()) {
@@ -56,11 +58,26 @@ class FakeBackend implements Backend implements FileSystem implements Processes 
             if (!result.contains(name)) result.push(name);
         }
         result.sort(Reflect.compare);
-        return result;
+        callback(result.length > 0 ? result : null);
     }
 
     public function start(command:String, args:Array<String>, events:ProcessEvents):ProcessHandle {
-        throw 'No process in a test backend';
+        // Nothing can be run here: told the way a backend tells a command that does not exist
+        if (events.onError != null) events.onError('Could not start $command');
+        if (events.onExit != null) events.onExit(-1);
+        return new FakeProcess();
     }
+
+}
+
+private class FakeProcess implements ProcessHandle {
+
+    public function new() {}
+
+    public function write(data:Bytes):Void {}
+
+    public function closeInput():Void {}
+
+    public function kill():Void {}
 
 }

@@ -16,6 +16,9 @@ interface Backend {
 
     var processes(default, null):Processes;
 
+    /** Null where there is no socket to listen on. */
+    var sockets(default, null):Null<Sockets>;
+
     /** The time, in seconds. Only differences between two calls mean something. */
     function now():Float;
 

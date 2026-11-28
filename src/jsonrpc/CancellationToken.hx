@@ -19,6 +19,8 @@ class CancellationToken {
             listener();
             return;
         }
+        // The token that is never cancelled keeps nothing
+        if (this == none) return;
         if (listeners == null) listeners = [];
         listeners.push(listener);
     }

@@ -4,6 +4,7 @@ package hxls.backend.sys;
 import haxe.io.Bytes;
 import hxls.backend.FileSystem;
 import hxls.backend.Processes;
+import hxls.backend.Sockets;
 import hxls.core.Loop;
 import sys.thread.Thread;
 
@@ -18,12 +19,15 @@ class SysBackend implements Backend {
 
     public var processes(default, null):Processes;
 
+    public var sockets(default, null):Null<Sockets>;
+
     final loop:Loop;
 
     public function new(loop:Loop) {
         this.loop = loop;
-        fileSystem = new SysFileSystem();
+        fileSystem = new SysFileSystem(loop);
         processes = new SysProcesses(loop);
+        sockets = new SysSockets(loop);
     }
 
     public function now():Float {
@@ -55,39 +59,6 @@ class SysBackend implements Backend {
 
 }
 
-private class SysFileSystem implements FileSystem {
-
-    public function new() {}
-
-    public function exists(path:String):Bool {
-        return try sys.FileSystem.exists(path) catch (e:haxe.Exception) false;
-    }
-
-    public function stat(path:String):Null<FileStat> {
-        try {
-            if (!sys.FileSystem.exists(path)) return null;
-            final stat = sys.FileSystem.stat(path);
-            return { size: stat.size, modified: stat.mtime.getTime(), isDirectory: sys.FileSystem.isDirectory(path) };
-        }
-        catch (e:haxe.Exception) {
-            return null;
-        }
-    }
-
-    public function readText(path:String):Null<String> {
-        return try sys.io.File.getContent(path) catch (e:haxe.Exception) null;
-    }
-
-    public function readBytes(path:String):Null<Bytes> {
-        return try sys.io.File.getBytes(path) catch (e:haxe.Exception) null;
-    }
-
-    public function readDirectory(path:String):Null<Array<String>> {
-        return try (sys.FileSystem.isDirectory(path) ? sys.FileSystem.readDirectory(path) : null) catch (e:haxe.Exception) null;
-    }
-
-}
-
 private class SysProcesses implements Processes {
 
     final loop:Loop;
@@ -111,9 +82,13 @@ private class SysProcesses implements Processes {
         }
         final started = process;
         // One thread per pipe: a read blocks until there is something
-        pump(started.stdout, events.onStdout);
-        pump(started.stderr, events.onStderr);
+        final drained = new sys.thread.Lock();
+        pump(started.stdout, events.onStdout, drained);
+        pump(started.stderr, events.onStderr, drained);
         Thread.create(() -> {
+            // The exit is told after everything the process wrote
+            drained.wait();
+            drained.wait();
             var code = -1;
             try {
                 final result = started.exitCode(true);
@@ -125,7 +100,7 @@ private class SysProcesses implements Processes {
         return new SysProcessHandle(started);
     }
 
-    function pump(input:haxe.io.Input, deliver:Null<(data:Bytes) -> Void>):Void {
+    function pump(input:haxe.io.Input, deliver:Null<(data:Bytes) -> Void>, drained:sys.thread.Lock):Void {
         Thread.create(() -> {
             final buffer = Bytes.alloc(65536);
             while (true) {
@@ -143,7 +118,107 @@ private class SysProcesses implements Processes {
                     loop.post(() -> deliver(data));
                 }
             }
+            drained.release();
         });
+    }
+
+}
+
+private class SysSockets implements Sockets {
+
+    final loop:Loop;
+
+    public function new(loop:Loop) {
+        this.loop = loop;
+    }
+
+    public function listenOnce(host:String, events:SocketEvents):SocketListener {
+        final listener = new SysSocketListener();
+        var server:Null<sys.net.Socket> = null;
+        var port = 0;
+        try {
+            server = new sys.net.Socket();
+            server.bind(new sys.net.Host(host), 0);
+            server.listen(1);
+            port = server.host().port;
+        }
+        catch (e:haxe.Exception) {
+            final message = e.message;
+            loop.post(() -> if (events.onError != null) events.onError('Could not listen on $host: $message'));
+            return listener;
+        }
+        final listening = server;
+        listener.server = listening;
+        loop.post(() -> events.onListening(port));
+        Thread.create(() -> {
+            var socket:Null<sys.net.Socket> = null;
+            try {
+                socket = listening.accept();
+            }
+            catch (e:haxe.Exception) {
+                // Closed before anything connected
+                return;
+            }
+            try listening.close() catch (e:haxe.Exception) {}
+            final connected = socket;
+            listener.socket = connected;
+            final handle = new SysSocketHandle(connected);
+            loop.post(() -> events.onConnection(handle));
+            final buffer = Bytes.alloc(65536);
+            while (true) {
+                var read = 0;
+                try {
+                    read = connected.input.readBytes(buffer, 0, buffer.length);
+                }
+                catch (e:haxe.Exception) {
+                    break;
+                }
+                if (read <= 0) continue;
+                final data = buffer.sub(0, read);
+                loop.post(() -> events.onData(data));
+            }
+            loop.post(() -> if (events.onClose != null) events.onClose());
+        });
+        return listener;
+    }
+
+}
+
+private class SysSocketListener implements SocketListener {
+
+    public var server:Null<sys.net.Socket> = null;
+
+    public var socket:Null<sys.net.Socket> = null;
+
+    public function new() {}
+
+    public function close():Void {
+        final server = this.server;
+        final socket = this.socket;
+        if (server != null) try server.close() catch (e:haxe.Exception) {}
+        if (socket != null) try socket.close() catch (e:haxe.Exception) {}
+    }
+
+}
+
+private class SysSocketHandle implements SocketHandle {
+
+    final socket:sys.net.Socket;
+
+    public function new(socket:sys.net.Socket) {
+        this.socket = socket;
+    }
+
+    public function write(data:Bytes):Void {
+        try {
+            socket.output.writeFullBytes(data, 0, data.length);
+            socket.output.flush();
+        }
+        catch (e:haxe.Exception) {}
+    }
+
+    public function close():Void {
+        try socket.close() catch (e:haxe.Exception) {}
     }
 
 }

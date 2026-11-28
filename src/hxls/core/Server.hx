@@ -1,10 +1,29 @@
 package hxls.core;
 
+import haxe.display.Protocol;
 import hxls.backend.Backend;
+import hxls.core.compiler.CompilerSession;
+import hxls.core.features.Diagnostics;
+import hxls.core.util.Fields;
+import hxls.core.workspace.Document;
+import hxls.core.workspace.Documents;
+import hxls.core.workspace.Uri;
 import jsonrpc.CancellationToken;
 import jsonrpc.Protocol;
 import jsonrpc.Types;
+import languageServerProtocol.Types;
+import languageServerProtocol.protocol.Progress;
 import languageServerProtocol.protocol.Protocol;
+
+/** What the server tells of the compiler it runs, for a client that shows it. */
+typedef ServerStatus = {
+    /** `stopped`, `starting`, `cache` (ready, the cache is being built), `ready` or `failed`. */
+    var state:String;
+    var ?message:String;
+
+    /** The version of the compiler, once known. */
+    var ?haxeVersion:String;
+}
 
 /**
  * The language server: messages of the Language Server Protocol come in
@@ -21,11 +40,28 @@ class Server {
 
     public static inline final VERSION:String = '0.1.0';
 
+    /** Tells the client what the project is, as arguments of the compiler. The name is the one vshaxe sends. */
+    public static inline final DidChangeDisplayArguments = new jsonrpc.Types.NotificationType<{arguments:Array<String>}>('haxe/didChangeDisplayArguments');
+
+    /** Tells how to run the compiler. The name is the one vshaxe sends. */
+    public static inline final DidChangeDisplayServerConfig = new jsonrpc.Types.NotificationType<Any>('haxe/didChangeDisplayServerConfig');
+
+    /** Sent to the client when the state of the compiler changes. */
+    public static inline final StatusNotification = new jsonrpc.Types.NotificationType<ServerStatus>('haxe/serverStatus');
+
     public final backend:Backend;
 
     public final loop:Loop;
 
     public final protocol:Protocol;
+
+    public final config:Config = new Config();
+
+    public final documents:Documents = new Documents();
+
+    public final compiler:CompilerSession;
+
+    public final diagnostics:Diagnostics;
 
     /** A message for the client. */
     public var onMessage:(message:Message) -> Void = _ -> {};
@@ -40,6 +76,11 @@ class Server {
 
     public var shutdownRequested(default, null):Bool = false;
 
+    var progressId:Int = 0;
+
+    /** The progress that is shown for the compiler, when there is one. */
+    var compilerProgress:Null<String> = null;
+
     public function new(backend:Backend, loop:Loop) {
         this.backend = backend;
         this.loop = loop;
@@ -47,13 +88,55 @@ class Server {
         protocol.logError = message -> backend.log(message);
         loop.onError = error -> backend.log('Uncaught: ${error.message}\n${error.stack}');
 
+        compiler = new CompilerSession(backend, loop, config);
+        compiler.onLog = text -> log(text);
+        compiler.onProblem = message -> showMessage(MessageType.Error, message);
+        compiler.onProgress = title -> showCompilerProgress(title);
+        compiler.onStateChange.push(onCompilerStateChange);
+
         protocol.onRequest(InitializeRequest.type, onInitialize);
-        protocol.onNotification(InitializedNotification.type, _ -> initialized = true);
+        protocol.onNotification(InitializedNotification.type, _ -> {
+            initialized = true;
+            compiler.start();
+        });
         protocol.onRequest(ShutdownRequest.type, (_, _, resolve, _) -> {
             shutdownRequested = true;
+            compiler.stop();
             resolve(null);
         });
-        protocol.onNotification(ExitNotification.type, _ -> onExit(shutdownRequested ? 0 : 1));
+        protocol.onNotification(ExitNotification.type, _ -> {
+            compiler.stop();
+            onExit(shutdownRequested ? 0 : 1);
+        });
+
+        protocol.onNotification(DidOpenTextDocumentNotification.type, params -> documents.didOpen(params));
+        protocol.onNotification(DidChangeTextDocumentNotification.type, params -> documents.didChange(params));
+        protocol.onNotification(DidCloseTextDocumentNotification.type, params -> documents.didClose(params));
+        protocol.onNotification(DidSaveTextDocumentNotification.type, params -> documents.didSave(params));
+        protocol.onNotification(DidChangeWatchedFilesNotification.type, onDidChangeWatchedFiles);
+        protocol.onNotification(DidChangeConfigurationNotification.type, params -> {
+            config.readSettings(params.settings);
+            diagnostics.refreshAll();
+        });
+        protocol.onNotification(DidChangeDisplayArguments, params -> {
+            final arguments = Fields.strings(params, 'arguments');
+            if (arguments == null) return;
+            final before = config.displayArguments;
+            if (before != null && before.join('\n') == arguments.join('\n')) return;
+            config.displayArguments = arguments;
+            if (initialized) compiler.restart('the arguments of the project changed');
+        });
+        protocol.onNotification(DidChangeDisplayServerConfig, params -> {
+            if (config.readDisplayServer(params) && initialized) compiler.restart('the way to run the compiler changed');
+        });
+
+        documents.onClose.push(document -> {
+            // What the compiler knows goes back to the file
+            final path = document.path;
+            if (path != null && document.languageId == 'haxe') compiler.forget(path);
+        });
+
+        diagnostics = new Diagnostics(this);
     }
 
     /** A message of the client. Has to be called on the thread of the loop. */
@@ -75,6 +158,16 @@ class Server {
 
     function onInitialize(params:InitializeParams, token:CancellationToken, resolve:InitializeResult->Void, reject:jsonrpc.ResponseError<InitializeError>->Void):Void {
         clientCapabilities = params.capabilities;
+        final folders = Fields.array(params, 'workspaceFolders');
+        final rootUri = Fields.string(params, 'rootUri');
+        final rootPath = Fields.string(params, 'rootPath');
+        if (folders != null && folders.length > 0) {
+            final uri = Fields.string(folders[0], 'uri');
+            if (uri != null) config.workspacePath = Uri.toPath(uri);
+        }
+        if (config.workspacePath == null && rootUri != null) config.workspacePath = Uri.toPath(rootUri);
+        if (config.workspacePath == null && rootPath != null) config.workspacePath = rootPath;
+        config.readInitOptions(Fields.get(params, 'initializationOptions'));
         resolve({
             capabilities: capabilities(),
             serverInfo: { name: NAME, version: VERSION }
@@ -83,7 +176,68 @@ class Server {
 
     /** What the server tells the client it can do. */
     function capabilities():ServerCapabilities {
-        return {};
+        return {
+            textDocumentSync: {
+                openClose: true,
+                change: TextDocumentSyncKind.Incremental,
+                save: { includeText: false }
+            }
+        };
+    }
+
+    function callFileMethod(method:String, path:String):Void {
+        if (!compiler.isReady() || !compiler.supports(method)) return;
+        compiler.call(new HaxeRequestMethod<Any, Response<Any>>(method), { file: path }, _ -> {}, error -> {
+            if (!error.cancelled) log('$method failed: ${error.message}');
+        });
+    }
+
+    function onDidChangeWatchedFiles(params:DidChangeWatchedFilesParams):Void {
+        for (change in params.changes) {
+            final path = Uri.toPath(change.uri.toString());
+            if (path == null || !Uri.hasExtension(change.uri.toString(), 'hx')) continue;
+            if (change.type == FileChangeType.Created) callFileMethod('server/moduleCreated', path);
+            else callFileMethod('server/invalidate', path);
+        }
+    }
+
+    function onCompilerStateChange():Void {
+        final status:ServerStatus = switch compiler.state {
+            case Stopped: { state: 'stopped' };
+            case Starting: { state: 'starting' };
+            case Ready: { state: compiler.cacheBuilt ? 'ready' : 'cache' };
+            case Failed(message): { state: 'failed', message: message };
+        }
+        if (compiler.versionText != '') status.haxeVersion = compiler.versionText;
+        protocol.sendNotification(StatusNotification, status);
+    }
+
+    function showCompilerProgress(title:Null<String>):Void {
+        final shown = compilerProgress;
+        if (shown != null) {
+            compilerProgress = null;
+            protocol.sendProgress(WorkDoneProgress.type, shown, ({ kind: End } : WorkDoneProgressEnd));
+        }
+        if (title == null) return;
+        if (Fields.path(clientCapabilities, ['window', 'workDoneProgress']) != true) return;
+        final token = 'haxe-' + (progressId++);
+        compilerProgress = token;
+        protocol.sendRequest(WorkDoneProgressCreateRequest.type, { token: token }, _ -> {}, _ -> {});
+        protocol.sendProgress(WorkDoneProgress.type, token, ({ kind: Begin, title: 'Haxe: $title...' } : WorkDoneProgressBegin));
+    }
+
+    /** A line for the log of the client. */
+    public function log(text:String):Void {
+        if (clientCapabilities == null) {
+            backend.log(text);
+            return;
+        }
+        protocol.sendNotification(LogMessageNotification.type, { type: MessageType.Log, message: text });
+    }
+
+    /** Something the client shows to the user. */
+    public function showMessage(type:MessageType, message:String):Void {
+        protocol.sendNotification(ShowMessageNotification.type, { type: type, message: message });
     }
 
 }

@@ -4,23 +4,28 @@ import haxe.io.Bytes;
 
 typedef FileStat = {
     var size:Float;
-    /** Last change, in milliseconds since 1970. */
+
+    /** When the file was last written, in milliseconds. */
     var modified:Float;
     var isDirectory:Bool;
 }
 
-/** Files, by absolute path. Nothing throws: what cannot be read is null. */
+/**
+ * Reading files. Nothing here answers right away: each call gives its
+ * result later, on the loop of the server, so that a backend is free to
+ * read without holding the thread it shares with an application.
+ */
 interface FileSystem {
 
-    function exists(path:String):Bool;
+    /** What a path is, or null when there is nothing there. */
+    function stat(path:String, callback:(stat:Null<FileStat>) -> Void):Void;
 
-    function stat(path:String):Null<FileStat>;
+    /** The text of a file, or null when it could not be read. */
+    function readText(path:String, callback:(text:Null<String>) -> Void):Void;
 
-    function readText(path:String):Null<String>;
+    function readBytes(path:String, callback:(bytes:Null<Bytes>) -> Void):Void;
 
-    function readBytes(path:String):Null<Bytes>;
-
-    /** The names of what a folder holds, or null when it is not one. */
-    function readDirectory(path:String):Null<Array<String>>;
+    /** The names of what a directory holds, or null when it is not one. */
+    function readDirectory(path:String, callback:(names:Null<Array<String>>) -> Void):Void;
 
 }

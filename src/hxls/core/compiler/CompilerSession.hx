@@ -1,0 +1,559 @@
+package hxls.core.compiler;
+
+import haxe.display.Protocol;
+import hxls.backend.Backend;
+import hxls.core.util.Fields;
+import jsonrpc.CancellationToken;
+
+/** Which request goes first when several wait: the compiler takes one at a time. */
+enum abstract Priority(Int) to Int {
+    /** What the session itself asks when it starts. */
+    final Startup = 0;
+
+    /** What someone is waiting for while typing: completion, signature. */
+    final Interactive = 1;
+    final Normal = 2;
+
+    /** What nobody waits for: diagnostics. */
+    final Background = 3;
+
+    /** The first compilation that fills the cache. */
+    final Idle = 4;
+}
+
+enum SessionState {
+    Stopped;
+    Starting;
+    Ready;
+    Failed(message:String);
+}
+
+class CompilerError {
+
+    public final message:String;
+
+    /** The request was cancelled, or dropped because the compiler stopped: nothing is wrong with it. */
+    public final cancelled:Bool;
+
+    public function new(message:String, cancelled:Bool = false) {
+        this.message = message;
+        this.cancelled = cancelled;
+    }
+
+    public function toString():String {
+        return message;
+    }
+
+}
+
+typedef RequestOptions = {
+    var ?token:CancellationToken;
+    var ?priority:Priority;
+
+    /** What stands for the standard input of the compiler. */
+    var ?stdin:String;
+
+    /**
+     * The file the request gives the text of, with a number that changes
+     * with that text. The compiler keeps what it typed of a file: it is
+     * told to forget it before a request that comes with another text.
+     */
+    var ?file:FileRevision;
+}
+
+typedef FileRevision = {
+    var path:String;
+    var revision:Int;
+}
+
+private class Request {
+
+    public final label:String;
+
+    public final args:Array<String>;
+
+    public final stdin:Null<String>;
+
+    public final priority:Priority;
+
+    public final resolve:(data:String) -> Void;
+
+    public final reject:(error:CompilerError) -> Void;
+
+    public var done:Bool = false;
+
+    public var file:Null<FileRevision> = null;
+
+    public function new(label:String, args:Array<String>, stdin:Null<String>, priority:Priority, resolve:(data:String) -> Void,
+            reject:(error:CompilerError) -> Void) {
+        this.label = label;
+        this.args = args;
+        this.stdin = stdin;
+        this.priority = priority;
+        this.resolve = resolve;
+        this.reject = reject;
+    }
+
+}
+
+/**
+ * A compiler server and the conversation with it: started, asked one
+ * request at a time, restarted when it ends by itself.
+ */
+class CompilerSession {
+
+    public static inline final MAX_CRASHES:Int = 3;
+
+    final backend:Backend;
+
+    final loop:Loop;
+
+    final config:Config;
+
+    public var state(default, null):SessionState = Stopped;
+
+    /** The version the compiler tells, or 0.0.0 before it is known. */
+    public var major(default, null):Int = 0;
+
+    public var minor(default, null):Int = 0;
+
+    public var patch(default, null):Int = 0;
+
+    public var versionText(default, null):String = '';
+
+    /** The methods the compiler answers, as it told. */
+    var methods:Array<String> = [];
+
+    /** Whether the cache was filled, or is not going to be. */
+    public var cacheBuilt(default, null):Bool = false;
+
+    public var onStateChange:Array<() -> Void> = [];
+
+    /** A piece of work of the session starts (`title`) or ends (null): for a progress shown to the user. */
+    public var onProgress:(title:Null<String>) -> Void = _ -> {};
+
+    /** Something for the log. */
+    public var onLog:(text:String) -> Void = _ -> {};
+
+    /** Something the user has to see. */
+    public var onProblem:(message:String) -> Void = _ -> {};
+
+    var connection:Null<CompilerConnection> = null;
+
+    var open:Bool = false;
+
+    final queue:Array<Request> = [];
+
+    var current:Null<Request> = null;
+
+    /** Raised at each start, so that what comes back from an older one is ignored. */
+    var generation:Int = 0;
+
+    var crashes:Int = 0;
+
+    var readyAt:Float = -1;
+
+    var nextId:Int = 1;
+
+    /** The revision of each file the compiler was last asked about with its text. */
+    final seen:Map<String, Int> = new Map();
+
+    public function new(backend:Backend, loop:Loop, config:Config) {
+        this.backend = backend;
+        this.loop = loop;
+        this.config = config;
+    }
+
+    public inline function isReady():Bool {
+        return state == Ready;
+    }
+
+    /** Whether the compiler answers this method. */
+    public function supports(method:String):Bool {
+        return methods.contains(method);
+    }
+
+    function setState(next:SessionState):Void {
+        state = next;
+        for (listener in onStateChange.copy()) listener();
+    }
+
+    /** Starts the compiler, ending the one that runs. */
+    public function start():Void {
+        stop();
+        final started = ++generation;
+        setState(Starting);
+        checkVersion(started, () -> connect(started));
+    }
+
+    /** Ends the compiler. What was asked and not answered is told cancelled. */
+    public function stop():Void {
+        generation++;
+        final running = connection;
+        connection = null;
+        open = false;
+        if (running != null) running.kill();
+        onProgress(null);
+        dropRequests('The compiler was stopped');
+        methods = [];
+        cacheBuilt = false;
+        seen.clear();
+        if (state != Stopped) setState(Stopped);
+    }
+
+    public function restart(reason:String):Void {
+        onLog('The compiler is restarted: $reason');
+        crashes = 0;
+        start();
+    }
+
+    function dropRequests(reason:String):Void {
+        final dropped = queue.copy();
+        queue.resize(0);
+        final flying = current;
+        current = null;
+        if (flying != null) dropped.unshift(flying);
+        for (request in dropped) {
+            if (request.done) continue;
+            request.done = true;
+            request.reject(new CompilerError(reason, true));
+        }
+    }
+
+    function fail(message:String):Void {
+        final running = connection;
+        connection = null;
+        open = false;
+        if (running != null) running.kill();
+        onProgress(null);
+        dropRequests(message);
+        setState(Failed(message));
+        onProblem(message);
+    }
+
+    function checkVersion(started:Int, then:() -> Void):Void {
+        final out = new StringBuf();
+        final err = new StringBuf();
+        var problem:Null<String> = null;
+        backend.processes.start(config.haxePath, ['-version'], {
+            onStdout: data -> out.add(data.toString()),
+            onStderr: data -> err.add(data.toString()),
+            onError: message -> problem = message,
+            onExit: code -> {
+                if (started != generation) return;
+                if (problem != null) {
+                    fail(config.haxePath == 'haxe' ? 'Haxe was not found in the PATH. Is it installed?' : 'The Haxe compiler could not be started: ${config.haxePath}');
+                    return;
+                }
+                // Haxe 4.0 and before print their version on the standard error
+                var text = StringTools.trim(out.toString());
+                if (text == '') text = StringTools.trim(err.toString());
+                final version = ~/(\d+)\.(\d+)\.(\d+)/;
+                if (code != 0 || !version.match(text)) {
+                    fail('The version of the Haxe compiler could not be read' + (text != '' ? ': $text' : ''));
+                    return;
+                }
+                versionText = text;
+                major = parse(version.matched(1));
+                minor = parse(version.matched(2));
+                patch = parse(version.matched(3));
+                if (major < 4 || (major == 4 && minor < 3)) {
+                    fail('Haxe $text is too old: this server needs Haxe 4.3 or later');
+                    return;
+                }
+                then();
+            }
+        });
+    }
+
+    static function parse(text:String):Int {
+        final value = Std.parseInt(text);
+        return value != null ? value : 0;
+    }
+
+    function connect(started:Int):Void {
+        final useSocket = switch config.transport {
+            case Stdio: false;
+            case Socket: true;
+            case _: major >= 5;
+        }
+        onLog('Starting Haxe $versionText (${config.haxePath}) over ' + (useSocket ? 'a socket' : 'standard input and output'));
+        connection = new CompilerConnection(backend, config.haxePath, config.serverArguments, useSocket, {
+            onOpen: () -> {
+                // The connection may open before its constructor returns
+                loop.post(() -> {
+                    if (started != generation) return;
+                    open = true;
+                    initialize(started);
+                    pump();
+                });
+            },
+            onMessage: message -> if (started == generation) answered(message),
+            onLog: text -> if (started == generation) onLog(text),
+            onExit: reason -> if (started == generation) exited(reason)
+        });
+    }
+
+    function initialize(started:Int):Void {
+        final then = () -> {
+            if (started != generation) return;
+            readyAt = backend.now();
+            setState(Ready);
+            buildCache(started);
+            pump();
+        };
+        call(new HaxeRequestMethod<Any, Response<Any>>('initialize'), {
+            supportsResolve: true,
+            exclude: config.exclude,
+            maxCompletionItems: config.maxCompletionItems
+        }, { priority: Startup }, result -> {
+            if (started != generation) return;
+            final told = Fields.strings(result, 'methods');
+            methods = told != null ? told : [];
+            call(new HaxeRequestMethod<Any, Response<Any>>('server/configure'), {
+                noModuleChecks: true,
+                print: { completion: config.printCompletion, reusing: config.printReusing },
+                legacyCompletion: false
+            }, { priority: Startup }, _ -> then(), error -> {
+                if (!error.cancelled) onLog('server/configure failed: ${error.message}');
+                then();
+            });
+        }, error -> {
+            if (started != generation || error.cancelled) return;
+            fail('The Haxe compiler did not answer as a server: ${error.message}');
+        });
+    }
+
+    /** Compiles the project once without writing anything, so that the compiler holds its types. */
+    function buildCache(started:Int):Void {
+        final display = config.displayArguments;
+        if (!config.buildCompletionCache || display == null) {
+            cacheBuilt = true;
+            return;
+        }
+        onProgress('Building Cache');
+        var args = cwdArguments().concat(['--no-output', '--each', '--no-output']);
+        if (major < 5) args = args.concat(['-D', 'message.no-color']);
+        final done = () -> {
+            if (started != generation) return;
+            cacheBuilt = true;
+            onProgress(null);
+            for (listener in onStateChange.copy()) listener();
+        };
+        run('cache build', args.concat(display), { priority: Idle }, _ -> {
+            if (started != generation) return;
+            if (!supports('server/readClassPaths')) {
+                done();
+                return;
+            }
+            onProgress('Parsing Classpaths');
+            call(new HaxeRequestMethod<Any, Response<Any>>('server/readClassPaths'), null, { priority: Idle }, _ -> done(), _ -> done());
+        }, error -> {
+            if (!error.cancelled) onLog('The cache could not be built, fix the errors and restart the server:\n${error.message}');
+            done();
+        });
+    }
+
+    function cwdArguments():Array<String> {
+        final cwd = config.workspacePath;
+        return cwd != null ? ['--cwd', cwd] : [];
+    }
+
+    function exited(reason:String):Void {
+        final running = connection;
+        final words = running != null ? StringTools.trim(running.lastErrorOutput()) : '';
+        connection = null;
+        open = false;
+        onProgress(null);
+        dropRequests(reason);
+        // A compiler that ran for a while before it ended is not one that keeps failing
+        if (readyAt >= 0 && backend.now() - readyAt > 60) crashes = 0;
+        readyAt = -1;
+        crashes++;
+        if (crashes < MAX_CRASHES) {
+            onLog('$reason. It is started again.' + (words != '' ? '\n$words' : ''));
+            start();
+            return;
+        }
+        final option = ~/unknown option [`'](.*?)'/;
+        final message = option.match(words) ? 'The Haxe compiler does not know the argument \'${option.matched(1)}\'. Check the arguments it is started with.'
+            : 'The Haxe compiler keeps ending by itself' + (words != '' ? ':\n$words' : '');
+        setState(Failed(message));
+        onProblem(message);
+    }
+
+    /**
+     * Asks the compiler with plain arguments. `resolve` gets what it
+     * answered, `reject` what it complained of, or a cancellation.
+     */
+    public function run(label:String, args:Array<String>, ?options:RequestOptions, resolve:(data:String) -> Void, reject:(error:CompilerError) -> Void):Void {
+        final token = options != null ? options.token : null;
+        final wanted = options != null ? options.priority : null;
+        final priority:Priority = wanted != null ? wanted : Normal;
+        if (token != null && token.canceled) {
+            reject(new CompilerError('Cancelled', true));
+            return;
+        }
+        switch state {
+            case Stopped:
+                reject(new CompilerError('The compiler is not running', true));
+                return;
+            case Failed(message):
+                reject(new CompilerError(message));
+                return;
+            case _:
+        }
+        final stdin = options != null ? options.stdin : null;
+        final request = new Request(label, stdin != null ? args.concat(['-D', 'display-stdin']) : args, stdin, priority, resolve, reject);
+        if (options != null) request.file = options.file;
+        if (token != null) {
+            token.onCancel(() -> {
+                if (request.done) return;
+                // One that the compiler is working on stays the current one until it answers: nothing stops it
+                request.done = true;
+                queue.remove(request);
+                request.reject(new CompilerError('Cancelled', true));
+            });
+        }
+        // After the ones of the same priority, before the ones that can wait longer
+        var at = queue.length;
+        for (i in 0...queue.length) {
+            if ((queue[i].priority : Int) > (priority : Int)) {
+                at = i;
+                break;
+            }
+        }
+        queue.insert(at, request);
+        pump();
+    }
+
+    function pump():Void {
+        final connection = this.connection;
+        if (current != null || connection == null || !open || queue.length == 0) return;
+        // Until the compiler is set up, only the session talks to it
+        if (state != Ready && queue[0].priority != Startup) return;
+        var request = queue.shift();
+        if (request == null) return;
+        final file = request.file;
+        if (file != null && seen.get(file.path) != file.revision) {
+            seen.set(file.path, file.revision);
+            if (supports('server/invalidate')) {
+                // The request waits one more turn, behind the one that makes the compiler forget the file
+                queue.unshift(request);
+                request = new Request('server/invalidate', methodArguments('server/invalidate', { file: file.path }), null, Startup, _ -> {}, _ -> {});
+            }
+        }
+        current = request;
+        if (backend.env('HXLS_TRACE') != null) backend.log('-> ' + request.args.join(' ').substr(0, 500));
+        connection.send(CompilerFraming.encode(request.args, request.stdin));
+    }
+
+    function answered(message:String):Void {
+        final request = current;
+        current = null;
+        if (backend.env('HXLS_TRACE') != null) backend.log('<- ' + message.substr(0, 500));
+        if (request != null && !request.done) {
+            request.done = true;
+            final data = new StringBuf();
+            var failed = false;
+            for (line in message.split('\n')) {
+                switch StringTools.fastCodeAt(line, 0) {
+                    case 1:
+                        onLog('Haxe print:\n' + StringTools.replace(line.substr(1), '\x01', '\n'));
+                    case 2:
+                        failed = true;
+                    case _:
+                        data.add(line);
+                        data.addChar('\n'.code);
+                }
+            }
+            final text = StringTools.trim(data.toString());
+            try {
+                if (failed) request.reject(new CompilerError(text));
+                else request.resolve(text);
+            }
+            catch (e:haxe.Exception) {
+                backend.log('The answer to ${request.label} could not be handled: ${e.message}\n${e.stack}');
+            }
+        }
+        pump();
+    }
+
+    /** The arguments every request about the code of the project starts with. */
+    public function displayArguments():Array<String> {
+        var args = cwdArguments().concat(['--no-output']);
+        if (major < 5) args = args.concat(['-D', 'display-details']);
+        final display = config.displayArguments;
+        if (display != null) args = args.concat(display);
+        return args;
+    }
+
+    /**
+     * Calls a method of the display protocol of the compiler. `reject`
+     * gets the first error the compiler told, in words.
+     */
+    public function call<P, R>(method:HaxeRequestMethod<P, Response<R>>, params:Null<P>, ?options:RequestOptions, resolve:(result:R) -> Void,
+            reject:(error:CompilerError) -> Void):Void {
+        final name:String = method;
+        run(name, methodArguments(name, params), options, data -> {
+            if (data == '') {
+                // A compiler that has nothing to tell answers nothing at all
+                final nothing:Any = name == 'display/diagnostics' ? ([] : Array<Any>) : null;
+                resolve(nothing);
+                return;
+            }
+            var parsed:Null<Any> = null;
+            try {
+                parsed = haxe.Json.parse(data);
+            }
+            catch (e:haxe.Exception) {
+                reject(new CompilerError('The compiler answered something that is not JSON: $data'));
+                return;
+            }
+            final error = Fields.get(parsed, 'error');
+            if (error != null) {
+                reject(new CompilerError(errorMessage(error)));
+                return;
+            }
+            resolve(Fields.path(parsed, ['result', 'result']));
+        }, error -> {
+            if (error.cancelled) {
+                reject(error);
+                return;
+            }
+            // An error may be the JSON of a response, or plain words (HaxeFoundation/haxe#7955)
+            var parsed:Null<Any> = null;
+            try {
+                parsed = haxe.Json.parse(error.message);
+            }
+            catch (e:haxe.Exception) {}
+            final told = Fields.get(parsed, 'error');
+            reject(told != null ? new CompilerError(errorMessage(told)) : error);
+        });
+    }
+
+    /** Forgets what was asked about a file, and makes the compiler forget what it typed of it. */
+    public function forget(path:String):Void {
+        seen.remove(path);
+        if (!isReady() || !supports('server/invalidate')) return;
+        call(new HaxeRequestMethod<Any, Response<Any>>('server/invalidate'), { file: path }, _ -> {}, _ -> {});
+    }
+
+    function methodArguments(name:String, params:Null<Any>):Array<String> {
+        final message:{jsonrpc:String, id:Int, method:String, ?params:Any} = { jsonrpc: '2.0', id: nextId++, method: name };
+        if (params != null) message.params = params;
+        final about = StringTools.startsWith(name, 'display/') || name == 'server/readClassPaths';
+        return (about ? displayArguments() : []).concat(['--display', haxe.Json.stringify(message)]);
+    }
+
+    static function errorMessage(error:Any):String {
+        final data = Fields.array(error, 'data');
+        if (data != null && data.length > 0) {
+            final first = Fields.string(data[0], 'message');
+            if (first != null) return first;
+        }
+        final message = Fields.string(error, 'message');
+        return message != null ? message : 'Unknown error';
+    }
+
+}
