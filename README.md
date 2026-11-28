@@ -42,6 +42,19 @@ Messages are plain structures of the Language Server Protocol, not JSON text.
 The node backend needs no library of externs. It takes the `require` function of node, so a program
 that also runs in a browser can hold it and make it only where node is there.
 
+## Packages left out of completion
+
+A project can keep packages out of the completion of names typed on their own (in code, or after
+`import` and `using` before any dot), with a define in its arguments or in an hxml file they name:
+
+```
+-D completion-exclude=clay,backend
+```
+
+A type of such a package is still completed once its package is typed (`import clay.`), and hover,
+fields after a dot and definition work on it as on any other. The setting `haxe.exclude` of the client
+adds to the list. The compiler does the filtering (the `exclude` of its `initialize`), on Haxe 4.3 and 5.
+
 ## Build
 
 ```

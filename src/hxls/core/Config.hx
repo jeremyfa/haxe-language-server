@@ -147,6 +147,72 @@ class Config {
         return changed;
     }
 
+    /** The define of the display arguments that lists packages to leave out of the completion of names. */
+    public static inline final EXCLUDE_DEFINE:String = 'completion-exclude';
+
+    /** The packages the hxml files of the display arguments leave out, as last read by the compiler session. */
+    public var excludedByHxml:Array<String> = [];
+
+    /**
+     * The packages left out of the completion of names typed on their
+     * own (in code, or after `import` and `using` before any dot): the
+     * ones of the settings of the user, and the ones the project names
+     * with `-D completion-exclude=first.pack,second`, in its arguments or
+     * in an hxml file they name.
+     *
+     * A type of such a package is still completed once its package is
+     * typed (`import first.pack.`), and everything else works on it:
+     * hover, fields after a dot, definition.
+     */
+    public function excludedPackages():Array<String> {
+        final result = user.exclude.copy();
+        final arguments = displayArguments;
+        if (arguments != null) {
+            for (pack in excludedIn(arguments)) if (!result.contains(pack)) result.push(pack);
+        }
+        for (pack in excludedByHxml) if (!result.contains(pack)) result.push(pack);
+        return result;
+    }
+
+    /** The packages a list of compiler arguments leaves out. */
+    public static function excludedIn(arguments:Array<String>):Array<String> {
+        final result:Array<String> = [];
+        for (i in 0...arguments.length) {
+            // `-D name=value` comes as two arguments, `-Dname=value` could come as one
+            var define:Null<String> = null;
+            if ((arguments[i] == '-D' || arguments[i] == '--define') && i + 1 < arguments.length) define = arguments[i + 1];
+            else if (StringTools.startsWith(arguments[i], '-D') && arguments[i].length > 2) define = arguments[i].substr(2);
+            if (define == null) continue;
+            define = StringTools.trim(define);
+            if (!StringTools.startsWith(define, EXCLUDE_DEFINE + '=')) continue;
+            for (name in define.substr(EXCLUDE_DEFINE.length + 1).split(',')) {
+                var pack = StringTools.trim(name);
+                // Written with or without quotes
+                if (pack.length >= 2 && (pack.charAt(0) == '"' || pack.charAt(0) == "'")) pack = pack.substr(1, pack.length - 2);
+                if (pack != '' && !result.contains(pack)) result.push(pack);
+            }
+        }
+        return result;
+    }
+
+    /** The arguments an hxml text gives, as the compiler reads them: an option, then what follows its first space. */
+    public static function hxmlArguments(text:String):Array<String> {
+        final result:Array<String> = [];
+        for (raw in text.split('\n')) {
+            final line = StringTools.trim(raw);
+            if (line == '' || StringTools.startsWith(line, '#')) continue;
+            final space = line.indexOf(' ');
+            if (space == -1 || !StringTools.startsWith(line, '-')) {
+                result.push(line);
+                continue;
+            }
+            result.push(line.substr(0, space));
+            final value = StringTools.trim(line.substr(space + 1));
+            if (value != '') result.push(value);
+        }
+        return result;
+    }
+
     static function defaultUser():UserConfig {
         return {
             enableCodeLens: false,

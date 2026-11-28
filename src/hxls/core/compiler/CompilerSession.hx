@@ -183,7 +183,7 @@ class CompilerSession {
         stop();
         final started = ++generation;
         setState(Starting);
-        checkVersion(started, () -> connect(started));
+        checkVersion(started, () -> readHxmlFiles(started, () -> connect(started)));
     }
 
     /** Ends the compiler. What was asked and not answered is told cancelled. */
@@ -266,6 +266,49 @@ class CompilerSession {
         });
     }
 
+    /**
+     * Reads the hxml files the display arguments name (and the ones
+     * those name), for what the server itself takes from them: the
+     * packages left out of the completion of names.
+     */
+    function readHxmlFiles(started:Int, then:() -> Void):Void {
+        config.excludedByHxml = [];
+        final arguments = config.displayArguments;
+        final seen:Map<String, Bool> = new Map();
+        final waiting:Array<String> = [];
+        final add = (names:Array<String>, folder:Null<String>) -> {
+            for (name in names) {
+                if (!StringTools.endsWith(name.toLowerCase(), '.hxml')) continue;
+                final path = haxe.io.Path.isAbsolute(name) || folder == null ? name : haxe.io.Path.join([folder, name]);
+                if (seen.exists(path)) continue;
+                seen.set(path, true);
+                waiting.push(path);
+            }
+        };
+        if (arguments != null) add(arguments, config.workspacePath);
+        var next:() -> Void = () -> {};
+        next = () -> {
+            if (started != generation) return;
+            final path = waiting.shift();
+            // A limit, against files that name each other without end
+            if (path == null || Lambda.count(seen) > 64) {
+                then();
+                return;
+            }
+            backend.fileSystem.readText(path, text -> {
+                if (started != generation) return;
+                if (text != null) {
+                    final found = Config.hxmlArguments(text);
+                    for (pack in Config.excludedIn(found)) if (!config.excludedByHxml.contains(pack)) config.excludedByHxml.push(pack);
+                    // An hxml file named in another one is looked for from the folder of the project, as the compiler does
+                    add(found, config.workspacePath);
+                }
+                next();
+            });
+        };
+        next();
+    }
+
     static function parse(text:String):Int {
         final value = Std.parseInt(text);
         return value != null ? value : 0;
@@ -306,7 +349,7 @@ class CompilerSession {
         };
         call(new HaxeRequestMethod<Any, Response<Any>>('initialize'), {
             supportsResolve: true,
-            exclude: config.user.exclude,
+            exclude: config.excludedPackages(),
             maxCompletionItems: config.user.maxCompletionItems
         }, { priority: Startup }, result -> {
             if (started != generation) return;
