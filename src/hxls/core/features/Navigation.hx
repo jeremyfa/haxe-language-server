@@ -61,7 +61,27 @@ class Navigation {
     }
 
     public function onGotoDefinition(params:TextDocumentPositionParams, token:CancellationToken, resolve:Array<DefinitionLink>->Void, reject:ResponseError<NoData>->Void) {
-        ask(DisplayMethods.GotoDefinition, params.textDocument.uri, params.position, null, token, reject, (_, resolved) -> resolve(resolved.map(link)));
+        ask(DisplayMethods.GotoDefinition, params.textDocument.uri, params.position, null, token, reject, (document, resolved) -> {
+            final name = nameAt(document, params.position);
+            resolve([for (location in resolved) link(name != null ? atDeclaration(location, name.text) : location)]);
+        });
+    }
+
+    /**
+     * The compiler tells the start of the file for a type that is named in
+     * an import (`import pack.Type`): the place of the declaration of the
+     * type in that file is told instead, when the file declares a type of
+     * that name. Any other place is left as it is.
+     */
+    static function atDeclaration(location:ResolvedLocation, name:String):ResolvedLocation {
+        final range = location.range;
+        final document = location.document;
+        if (document == null || range.start.line != 0 || range.start.character != 0 || range.end.line != 0 || range.end.character != 0) return location;
+        final declaration = new EReg('^[ \\t]*(?:(?:private|extern|final|abstract|enum)[ \\t]+)*(?:class|interface|enum|abstract|typedef)[ \\t]+(' + name + ')\\b', 'm');
+        if (!declaration.match(document.text)) return location;
+        final at = declaration.matchedPos();
+        final start = at.pos + at.len - name.length;
+        return { uri: location.uri, range: document.rangeAt(start, start + name.length), document: document };
     }
 
     function onTypeDefinition(params:TextDocumentPositionParams, token:CancellationToken, resolve:Array<DefinitionLink>->Void,

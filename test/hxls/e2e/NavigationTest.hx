@@ -28,6 +28,29 @@ class NavigationTest extends utest.Test {
     }
 
     @:timeout(120000)
+    function testDefinitionOfATypeNamedInAnImport(async:Async) {
+        final session = new Session('simple');
+        session.start(ok -> {
+            Assert.isTrue(ok);
+            session.open('src/Main.hx', 'import Shape.Circle;\nimport Shape;\n\nclass Main {\n    static function main() {\n        new Circle(2);\n    }\n}\n');
+            // On `Shape` of `import Shape;`: the declaration of the type, not the start of its file
+            session.request('textDocument/definition', at(session, 1, 9), response -> {
+                Assert.isNull(response.error, response.error != null ? response.error.message : '');
+                final links = Fields.asArray(response.result) ?? [];
+                Assert.equals(1, links.length);
+                if (links.length == 1) {
+                    Assert.equals(session.uri('src/Shape.hx'), Fields.string(links[0], 'targetUri'));
+                    final selection:{start:{line:Int, character:Int}, end:{line:Int, character:Int}} = Fields.get(links[0], 'targetSelectionRange');
+                    final line = session.read('src/Shape.hx').split('\n')[selection.start.line];
+                    Assert.equals('Shape', line.substring(selection.start.character, selection.end.character), line);
+                    Assert.isTrue(selection.start.line > 0, 'line ${selection.start.line}');
+                }
+                session.stop(() -> async.done());
+            });
+        });
+    }
+
+    @:timeout(120000)
     function testDefinition(async:Async) {
         with(async, (session, done) -> {
             // On `Circle` of `new Circle(2)`
