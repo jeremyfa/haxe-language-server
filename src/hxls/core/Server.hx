@@ -34,6 +34,12 @@ import languageServerProtocol.protocol.Protocol;
 typedef ServerStatus = {
     /** `stopped`, `starting`, `cache` (ready, the cache is being built), `ready` or `failed`. */
     var state:String;
+
+    /**
+     * Why the server failed. With `ready`: what keeps the project from being
+     * read (a library that is not installed), when the compiler runs but
+     * answers nothing about it.
+     */
     var ?message:String;
 
     /** The version of the compiler, once known. */
@@ -384,7 +390,9 @@ class Server {
         final status:ServerStatus = switch compiler.state {
             case Stopped: { state: 'stopped' };
             case Starting: { state: 'starting' };
-            case Ready: { state: compiler.cacheBuilt ? 'ready' : 'cache' };
+            case Ready: compiler.cacheBuilt && compiler.cacheProblem != null
+                ? { state: 'ready', message: compiler.cacheProblem }
+                : { state: compiler.cacheBuilt ? 'ready' : 'cache' };
             case Failed(message): { state: 'failed', message: message };
         }
         if (compiler.versionText != '') status.haxeVersion = compiler.versionText;

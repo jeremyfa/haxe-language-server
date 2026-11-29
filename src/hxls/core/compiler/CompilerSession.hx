@@ -127,6 +127,15 @@ class CompilerSession {
     /** Whether the cache was filled, or is not going to be. */
     public var cacheBuilt(default, null):Bool = false;
 
+    /**
+     * What kept the project from being read at all, when the build of the
+     * cache failed for a reason that is not in a source file: a library that
+     * is not installed, an argument the compiler does not take. Nothing the
+     * compiler is asked about the project answers until it is fixed. Null
+     * otherwise, errors in the code included: those are told as diagnostics.
+     */
+    public var cacheProblem(default, null):Null<String> = null;
+
     public var onStateChange:Array<() -> Void> = [];
 
     /** A piece of work of the session starts (`title`) or ends (null): for a progress shown to the user. */
@@ -197,6 +206,7 @@ class CompilerSession {
         dropRequests('The compiler was stopped');
         methods = [];
         cacheBuilt = false;
+        cacheProblem = null;
         seen.clear();
         if (state != Stopped) setState(Stopped);
     }
@@ -394,9 +404,29 @@ class CompilerSession {
             onProgress('Parsing Classpaths');
             call(new HaxeRequestMethod<Any, Response<Any>>('server/readClassPaths'), null, { priority: Idle }, _ -> done(), _ -> done());
         }, error -> {
-            if (!error.cancelled) onLog('The cache could not be built, fix the errors and restart the server:\n${error.message}');
+            if (!error.cancelled) {
+                onLog('The cache could not be built, fix the errors and restart the server:\n${error.message}');
+                if (started == generation) cacheProblem = projectProblem(error.message);
+            }
             done();
         });
+    }
+
+    /**
+     * The first line of what the compiler said, when none of it is about a
+     * place in a source file (`File.hx:12: ...`): a problem with the project
+     * itself, not with its code.
+     */
+    public static function projectProblem(message:String):Null<String> {
+        final located = ~/\.hx:[0-9]+:/;
+        var first:Null<String> = null;
+        for (line in message.split('\n')) {
+            final text = StringTools.trim(line);
+            if (text == '') continue;
+            if (located.match(text)) return null;
+            if (first == null) first = text;
+        }
+        return first;
     }
 
     function cwdArguments():Array<String> {

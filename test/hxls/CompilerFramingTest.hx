@@ -6,6 +6,17 @@ import utest.Assert;
 
 class CompilerFramingTest extends utest.Test {
 
+    function testWhatKeepsAProjectFromBeingRead() {
+        final problem = hxls.core.compiler.CompilerSession.projectProblem;
+        // A library that is not there: nothing of the project can be asked
+        Assert.equals('Error: Cannot process [linc_sdl]: Library linc_sdl version dev is not installed',
+            problem('\nError: Cannot process [linc_sdl]: Library linc_sdl version dev is not installed\n'));
+        // An error in the code is told where it is, by the diagnostics
+        Assert.isNull(problem('src/Main.hx:3: characters 9-13 : Unknown identifier : nope'));
+        Assert.isNull(problem('Warning : something\nsrc/Main.hx:3: characters 9-13 : Unknown identifier : nope'));
+        Assert.isNull(problem(''));
+    }
+
     function testEncode() {
         final bytes = CompilerFraming.encode(['--cwd', 'é']);
         // Four bytes of length, low byte first, then one argument per line
