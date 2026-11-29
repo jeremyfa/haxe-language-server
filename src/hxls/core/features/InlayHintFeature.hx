@@ -231,7 +231,21 @@ class InlayHintFeature {
                         case 'argument':
                             if (!inlayHintsParameterNames && !inlayHintsParameterTypes) continue;
                             if (from < startPos || from > endPos) continue;
-                            final to = doc.offsetAt(doc.fromCompilerPosition(range.end));
+                            var from = from;
+                            var to = doc.offsetAt(doc.fromCompilerPosition(range.end));
+                            // A string between single quotes is typed as what it holds: the value starts at its quote
+                            final holder = doc.tokens?.getTokenAtOffset(from);
+                            if (holder != null && holder.pos != null) {
+                                switch holder.tok {
+                                    case Const(CString(_, _)):
+                                        final start = doc.fromByteOffset(holder.pos.min);
+                                        if (start < from) {
+                                            from = start;
+                                            to = doc.fromByteOffset(holder.pos.max);
+                                        }
+                                    case _:
+                                }
+                            }
                             final written = doc.text.substring(from, to);
                             final name = Fields.string(fact, 'name') ?? '';
                             // Nothing to tell of a value left out, or of one that is already called as the argument

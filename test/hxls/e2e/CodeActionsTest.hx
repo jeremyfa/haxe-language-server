@@ -134,6 +134,25 @@ class CodeActionsTest extends utest.Test {
     }
 
     @:timeout(120000)
+    function testTheNameOfAnArgumentGoesBeforeTheQuoteOfAString(async:Async) {
+        with('class Main {\n    static function main() {\n        final who = "you";\n        say(\'hello\');\n        say(\'hello $$who\');\n        say(\'$$who\');\n        say("hello");\n    }\n    static function say(value:String) {}\n}\n',
+            async, (session, done) -> {
+                session.request('textDocument/inlayHint', {
+                    textDocument: { uri: session.uri('src/Main.hx') },
+                    range: { start: { line: 0, character: 0 }, end: { line: 10, character: 0 } }
+                }, response -> {
+                    Assert.isNull(response.error, response.error != null ? response.error.message : '');
+                    final told = [for (hint in (Fields.asArray(response.result) ?? []))
+                        Fields.int(Fields.get(hint, 'position'), 'line', -1) + ':' + Fields.int(Fields.get(hint, 'position'), 'character', -1) + ' ' + Fields.string(hint, 'label')];
+                    if (compilerTells(session, 'display/inlayHints')) {
+                        Assert.same(['3:12 value:', '4:12 value:', '5:12 value:', '6:12 value:'], told);
+                    }
+                    done();
+                });
+            }, { inlayHints: { variableTypes: false, parameterNames: true, parameterTypes: false, functionReturnTypes: false, conditionals: false } });
+    }
+
+    @:timeout(120000)
     function testNoArgumentNameForAnAssignmentToAProperty(async:Async) {
         with('class Main {\n    static var size(default, set):Int = 0;\n    static function set_size(value:Int):Int {\n        return size = value;\n    }\n    static function main() {\n        size = 4;\n        set_size(5);\n    }\n}\n',
             async, (session, done) -> {

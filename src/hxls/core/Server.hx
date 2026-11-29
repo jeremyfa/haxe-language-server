@@ -172,8 +172,14 @@ class Server {
         protocol.onNotification(DidSaveTextDocumentNotification.type, params -> documents.didSave(params));
         protocol.onNotification(DidChangeWatchedFilesNotification.type, onDidChangeWatchedFiles);
         protocol.onNotification(DidChangeConfigurationNotification.type, params -> {
+            final hintsBefore = haxe.Json.stringify(config.user?.inlayHints);
             config.readSettings(params.settings);
             diagnostics.refreshAll();
+            // Which hints are wanted changed: those the client shows are the ones of before
+            if (haxe.Json.stringify(config.user?.inlayHints) != hintsBefore
+                && Fields.path(clientCapabilities, ['workspace', 'inlayHint', 'refreshSupport']) == true) {
+                protocol.sendRequest(languageServerProtocol.protocol.InlayHints.InlayHintRefreshRequest.type, null, _ -> {}, _ -> {});
+            }
         });
         protocol.onNotification(DidChangeDisplayArguments, params -> {
             final arguments = Fields.strings(params, 'arguments');

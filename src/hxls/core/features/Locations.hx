@@ -27,6 +27,35 @@ typedef ResolvedLocation = {
  */
 class Locations {
 
+    /** How many documents read from the disk are kept, the last ones asked. */
+    static inline final KEPT:Int = 48;
+
+    static final kept:Array<{path:String, document:Document}> = [];
+
+    /**
+     * The document of a file that is not open, for the text the disk has
+     * now. The last ones are kept: what is worked out from a document (its
+     * tokens, most of all) takes most of a second for a file of ten thousand
+     * lines, and the same file is asked again and again (the one of a type
+     * that is used everywhere). A file that changed gives another document.
+     */
+    static function fromDisk(path:String, text:String):Document {
+        for (index in 0...kept.length) {
+            final entry = kept[index];
+            if (entry.path != path) continue;
+            kept.splice(index, 1);
+            if (entry.document.text == text) {
+                kept.push(entry);
+                return entry.document;
+            }
+            break;
+        }
+        final document = new Document(new DocumentUri(Uri.fromPath(path)), 'haxe', 0, text);
+        kept.push({ path: path, document: document });
+        if (kept.length > KEPT) kept.shift();
+        return document;
+    }
+
     public static function resolve(server:Server, locations:Array<CompilerLocation>, then:(resolved:Array<ResolvedLocation>) -> Void):Void {
         final documents:Map<String, Null<Document>> = new Map();
         final toRead:Array<String> = [];
@@ -59,7 +88,7 @@ class Locations {
         }
         for (path in toRead) {
             server.backend.fileSystem.readText(path, text -> {
-                if (text != null) documents.set(path, new Document(new DocumentUri(Uri.fromPath(path)), 'haxe', 0, text));
+                if (text != null) documents.set(path, fromDisk(path, text));
                 left--;
                 if (left == 0) finish();
             });

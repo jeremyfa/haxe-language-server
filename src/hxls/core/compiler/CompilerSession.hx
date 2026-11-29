@@ -318,7 +318,10 @@ class CompilerSession {
         final useSocket = switch config.transport {
             case Stdio: false;
             case Socket: true;
-            case _: major >= 5;
+            // Haxe 5 has nothing else. Before it, a compiler asked over its standard input does all of its upkeep
+            // (collecting its memory, most of all) in one go between two requests, a second on a large project:
+            // over a socket it does it by slices, and answers a request that comes meanwhile
+            case _: true;
         }
         onLog('Starting Haxe $versionText (${config.haxePath}) over ' + (useSocket ? 'a socket' : 'standard input and output'));
         connection = new CompilerConnection(backend, config.haxePath, config.serverArguments, useSocket, {
