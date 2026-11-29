@@ -206,6 +206,19 @@ class InlayHintFeature {
      * still read from the tokens (after the name of a variable, after the arguments of a function),
      * what it tells comes from the typed code.
      */
+    /** The name of the function whose first argument starts at an offset of a text, or null when the offset is not there. */
+    static function calledBefore(text:String, offset:Int):Null<String> {
+        var at = offset - 1;
+        while (at >= 0 && StringTools.isSpace(text, at)) at--;
+        if (at < 0 || text.charCodeAt(at) != '('.code) return null;
+        final end = at;
+        at--;
+        final isPart = (c:Null<Int>) -> c != null
+            && ((c >= 'a'.code && c <= 'z'.code) || (c >= 'A'.code && c <= 'Z'.code) || (c >= '0'.code && c <= '9'.code) || c == '_'.code);
+        while (at >= 0 && isPart(text.charCodeAt(at))) at--;
+        return at + 1 < end ? text.substring(at + 1, end) : null;
+    }
+
     function hintsFromCompiler(doc:Document, root:TokenTree, startPos:Int, endPos:Int, token:CancellationToken):Future<Array<InlayHint>> {
         return new Future(function(resolve:(hints:Array<InlayHint>) -> Void, reject) {
             final revision = doc.revision;
@@ -248,8 +261,9 @@ class InlayHintFeature {
                             }
                             final written = doc.text.substring(from, to);
                             final name = Fields.string(fact, 'name') ?? '';
-                            // Nothing to tell of a value left out, or of one that is already called as the argument
-                            if (inlayHintsParameterNames && name != '' && written != '_' && written != name) {
+                            // Nothing to tell of a value left out, or of one that is already called as the argument,
+                            // or of the argument a function is named after (`child(child: ...)`)
+                            if (inlayHintsParameterNames && name != '' && written != '_' && written != name && calledBefore(doc.text, from) != name) {
                                 hints.push({
                                     position: doc.positionAt(from),
                                     label: '$name:',
