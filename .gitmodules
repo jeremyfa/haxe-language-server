@@ -21,7 +21,7 @@
 	url = https://github.com/HaxeCheckstyle/haxeparser.git
 [submodule "git/tokentree"]
 	path = git/tokentree
-	url = https://github.com/HaxeCheckstyle/tokentree.git
+	url = https://github.com/jeremyfa/tokentree.git
 [submodule "git/formatter"]
 	path = git/formatter
 	url = https://github.com/HaxeCheckstyle/haxe-formatter.git
