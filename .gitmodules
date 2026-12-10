@@ -15,10 +15,11 @@
 	url = https://github.com/vshaxe/language-server-protocol-haxe.git
 [submodule "git/hxparse"]
 	path = git/hxparse
-	url = https://github.com/Simn/hxparse.git
+	url = https://github.com/jeremyfa/hxparse.git
 [submodule "git/haxeparser"]
 	path = git/haxeparser
-	url = https://github.com/HaxeCheckstyle/haxeparser.git
+	url = https://github.com/jeremyfa/haxeparser.git
+	branch = language-server
 [submodule "git/tokentree"]
 	path = git/tokentree
 	url = https://github.com/jeremyfa/tokentree.git
