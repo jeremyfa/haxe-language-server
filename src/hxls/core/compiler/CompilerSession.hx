@@ -317,6 +317,7 @@ class CompilerSession {
      */
     function readHxmlFiles(started:Int, then:() -> Void):Void {
         config.excludedByHxml = [];
+        hxmlArguments = [];
         final arguments = config.displayArguments;
         final seen:Map<String, Bool> = new Map();
         final waiting:Array<String> = [];
@@ -343,6 +344,7 @@ class CompilerSession {
                 if (started != generation) return;
                 if (text != null) {
                     final found = Config.hxmlArguments(text);
+                    for (argument in found) hxmlArguments.push(argument);
                     for (pack in Config.excludedIn(found)) if (!config.excludedByHxml.contains(pack)) config.excludedByHxml.push(pack);
                     // An hxml file named in another one is looked for from the folder of the project, as the compiler does
                     add(found, config.workspacePath);
@@ -352,6 +354,9 @@ class CompilerSession {
         };
         next();
     }
+
+    /** What the hxml files of the display arguments hold, read at the start (`readHxmlFiles`). */
+    var hxmlArguments:Array<String> = [];
 
     static function parse(text:String):Int {
         final value = Std.parseInt(text);
@@ -442,7 +447,10 @@ class CompilerSession {
                 onLog('The cache could not be built, it is tried again when a file is saved:\n${error.message}');
                 if (started == generation) {
                     cacheProblem = projectProblem(error.message);
-                    cacheError = cacheProblem == null ? codeProblem(error.message) : null;
+                    final located = cacheProblem == null ? codeProblem(error.message) : null;
+                    // An error of the code fails the build of the cache, not what the requests type: only one that stops
+                    // the macros that read the project keeps it from being read
+                    cacheError = located != null && stopsReading(error.message, located, display.concat(hxmlArguments)) ? located : null;
                     cacheFailed = true;
                 }
             }
@@ -465,6 +473,28 @@ class CompilerSession {
         cacheError = null;
         for (listener in onStateChange.copy()) listener();
         buildCache(generation);
+    }
+
+    /**
+     * Whether an error stops the macros the project is read with: one of an
+     * init macro (in the file of a class named by a `--macro` argument), or
+     * one a build macro failed on (the compiler then adds `Build failure`).
+     * Any other error of the code leaves the project readable.
+     */
+    public static function stopsReading(message:String, located:String, arguments:Array<String>):Bool {
+        if (message.indexOf(': Build failure') != -1) return true;
+        final file = ~/^(.*?\.hx):[0-9]+:/;
+        if (!file.match(located)) return false;
+        final module = haxe.io.Path.withoutExtension(haxe.io.Path.withoutDirectory(file.matched(1)));
+        for (i in 0...arguments.length - 1) {
+            if (arguments[i] != '--macro') continue;
+            // `Boom.init()` or `pack.Boom.init()`: the class is the part before the call
+            final call = arguments[i + 1];
+            final paren = call.indexOf('(');
+            final path = (paren == -1 ? call : call.substr(0, paren)).split('.');
+            if (path.length >= 2 && path[path.length - 2] == module) return true;
+        }
+        return false;
     }
 
     /** The first line of what the compiler said that is about a place in a source file, or null. */

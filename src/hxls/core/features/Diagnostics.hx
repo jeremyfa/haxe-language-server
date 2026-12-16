@@ -71,7 +71,7 @@ class Diagnostics {
             // The whole project is checked once its cache is built, and again each time it is built anew
             final compiler = server.compiler;
             if (!compiler.isReady() || !compiler.cacheBuilt) projectChecked = false;
-            else if (!projectChecked && !compiler.cacheFailed) {
+            else if (!projectChecked && compiler.cacheProblem == null) {
                 projectChecked = true;
                 checkProject(GLOBAL_DELAY);
             }
@@ -131,7 +131,7 @@ class Diagnostics {
         // The one under way calls again when it is over
         if (globalRunning) return;
         final compiler = server.compiler;
-        if (!compiler.isReady() || !compiler.cacheBuilt || compiler.cacheFailed || !compiler.supports(METHOD)
+        if (!compiler.isReady() || !compiler.cacheBuilt || compiler.cacheProblem != null || !compiler.supports(METHOD)
             || server.config.displayArguments == null || !server.config.user.enableDiagnostics) {
             globalPasses = 0;
             tellGlobal(false);
@@ -257,10 +257,11 @@ class Diagnostics {
         final compiler = server.compiler;
         final key = Uri.normalize(document.uri.toString());
         final path = document.path;
-        // Not before the cache is built, nor while it cannot be: asked then, the compiler answers that
-        // nothing is wrong and remembers it, and the build of the cache that follows tells no error
-        // either, even one that stops every build (Haxe 4.3.7). They are asked again once it is built.
-        if (path == null || !compiler.isReady() || !compiler.cacheBuilt || compiler.cacheFailed || !compiler.supports(METHOD)
+        // Not before the cache is built: asked then, the compiler answers that nothing is wrong and
+        // remembers it, and the build of the cache that follows tells no error either, even one that
+        // stops every build (Haxe 4.3.7). They are asked again once it is built. Nor when the project
+        // itself cannot be read (a library that is not installed): an error of the code does not stop them.
+        if (path == null || !compiler.isReady() || !compiler.cacheBuilt || compiler.cacheProblem != null || !compiler.supports(METHOD)
             || server.config.displayArguments == null || server.documents.get(document.uri.toString()) != document) {
             if (pending.get(key) != null && pending.get(key).token == token) pending.remove(key);
             return;
