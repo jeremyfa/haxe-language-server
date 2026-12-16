@@ -133,8 +133,11 @@ class Diagnostics {
         final compiler = server.compiler;
         final key = Uri.normalize(document.uri.toString());
         final path = document.path;
-        if (path == null || !compiler.isReady() || !compiler.supports(METHOD) || server.config.displayArguments == null
-            || server.documents.get(document.uri.toString()) != document) {
+        // Not before the cache is built, nor while it cannot be: asked then, the compiler answers that
+        // nothing is wrong and remembers it, and the build of the cache that follows tells no error
+        // either, even one that stops every build (Haxe 4.3.7). They are asked again once it is built.
+        if (path == null || !compiler.isReady() || !compiler.cacheBuilt || compiler.cacheFailed || !compiler.supports(METHOD)
+            || server.config.displayArguments == null || server.documents.get(document.uri.toString()) != document) {
             if (pending.get(key) != null && pending.get(key).token == token) pending.remove(key);
             return;
         }
