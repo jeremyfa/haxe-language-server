@@ -83,6 +83,12 @@ class Server {
     /** Asks the client to run one of its commands. The name is the one vshaxe handles. */
     public static inline final ExecuteClientCommand = new jsonrpc.Types.NotificationType<{command:String, arguments:Array<Any>}>('haxe/executeClientCommand');
 
+    /** Asks for a check of the whole project. The name is the one vshaxe sends. */
+    public static inline final RunGlobalDiagnostics = new jsonrpc.Types.NotificationType<NoData>('haxe/runGlobalDiagnostics');
+
+    /** Sent to the client when a check of the whole project starts and when it is over. */
+    public static inline final GlobalDiagnosticsNotification = new jsonrpc.Types.NotificationType<{running:Bool}>('haxe/globalDiagnostics');
+
     /** Sent to the client when the state of the compiler changes. */
     public static inline final StatusNotification = new jsonrpc.Types.NotificationType<ServerStatus>('haxe/serverStatus');
 
@@ -186,6 +192,7 @@ class Server {
         protocol.onNotification(DidCloseTextDocumentNotification.type, params -> documents.didClose(params));
         protocol.onNotification(DidSaveTextDocumentNotification.type, params -> documents.didSave(params));
         protocol.onNotification(DidChangeWatchedFilesNotification.type, onDidChangeWatchedFiles);
+        protocol.onNotification(RunGlobalDiagnostics, _ -> diagnostics.checkProject(0));
         protocol.onNotification(DidChangeConfigurationNotification.type, params -> {
             final hintsBefore = haxe.Json.stringify(config.user?.inlayHints);
             config.readSettings(params.settings);

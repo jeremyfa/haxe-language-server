@@ -59,6 +59,14 @@ typedef RequestOptions = {
      * told to forget it before a request that comes with another text.
      */
     var ?file:FileRevision;
+
+    /**
+     * The compiler gives the request up when another one comes (a check of
+     * the whole project with a compiler that keeps dependents): a request
+     * that is not idle is sent right behind it, and it is rejected with
+     * `Interrupted` when the compiler gave it up.
+     */
+    var ?interruptible:Bool;
 }
 
 typedef FileRevision = {
@@ -83,6 +91,8 @@ private class Request {
     public var done:Bool = false;
 
     public var file:Null<FileRevision> = null;
+
+    public var interruptible:Bool = false;
 
     public function new(label:String, args:Array<String>, stdin:Null<String>, priority:Priority, resolve:(data:String) -> Void,
             reject:(error:CompilerError) -> Void) {
@@ -166,6 +176,9 @@ class CompilerSession {
 
     var current:Null<Request> = null;
 
+    /** Sent while `current`, interruptible, was still running: answered after it (see `RequestOptions.interruptible`). */
+    var next:Null<Request> = null;
+
     /** Raised at each start, so that what comes back from an older one is ignored. */
     var generation:Int = 0;
 
@@ -186,6 +199,11 @@ class CompilerSession {
 
     public inline function isReady():Bool {
         return state == Ready;
+    }
+
+    /** Nothing is asked of the compiler, nor waits to be. */
+    public function idle():Bool {
+        return current == null && next == null && queue.length == 0;
     }
 
     /** Whether the compiler answers this method. */
@@ -234,7 +252,10 @@ class CompilerSession {
         final dropped = queue.copy();
         queue.resize(0);
         final flying = current;
+        final behind = next;
         current = null;
+        next = null;
+        if (behind != null) dropped.unshift(behind);
         if (flying != null) dropped.unshift(flying);
         for (request in dropped) {
             if (request.done) continue;
@@ -524,7 +545,10 @@ class CompilerSession {
         }
         final stdin = options != null ? options.stdin : null;
         final request = new Request(label, stdin != null ? args.concat(['-D', 'display-stdin']) : args, stdin, priority, resolve, reject);
-        if (options != null) request.file = options.file;
+        if (options != null) {
+            request.file = options.file;
+            request.interruptible = options.interruptible == true;
+        }
         if (token != null) {
             token.onCancel(() -> {
                 if (request.done) return;
@@ -548,11 +572,30 @@ class CompilerSession {
 
     function pump():Void {
         final connection = this.connection;
-        if (current != null || connection == null || !open || queue.length == 0) return;
+        if (connection == null || !open || queue.length == 0) return;
+        if (current != null) {
+            // A request that gives way: one that is not idle is sent behind it, the compiler sees it coming, stops,
+            // and answers both in turn
+            final flying = current;
+            if (!flying.interruptible || next != null || state != Ready || queue[0].priority == Idle) return;
+            final request = take();
+            if (request == null) return;
+            next = request;
+            send(connection, request);
+            return;
+        }
         // Until the compiler is set up, only the session talks to it
         if (state != Ready && queue[0].priority != Startup) return;
-        var request = queue.shift();
+        final request = take();
         if (request == null) return;
+        current = request;
+        send(connection, request);
+    }
+
+    /** The first request of the queue, or the one that makes the compiler forget a file it comes with another text of. */
+    function take():Null<Request> {
+        var request = queue.shift();
+        if (request == null) return null;
         final file = request.file;
         if (file != null && seen.get(file.path) != file.revision) {
             seen.set(file.path, file.revision);
@@ -562,14 +605,18 @@ class CompilerSession {
                 request = new Request('server/invalidate', methodArguments('server/invalidate', { file: file.path }), null, Startup, _ -> {}, _ -> {});
             }
         }
-        current = request;
+        return request;
+    }
+
+    function send(connection:CompilerConnection, request:Request):Void {
         if (backend.env('HXLS_TRACE') != null) backend.log('-> ' + request.args.join(' ').substr(0, 500));
         connection.send(CompilerFraming.encode(request.args, request.stdin));
     }
 
     function answered(message:String):Void {
         final request = current;
-        current = null;
+        current = next;
+        next = null;
         if (backend.env('HXLS_TRACE') != null) backend.log('<- ' + message.substr(0, 500));
         if (request != null && !request.done) {
             request.done = true;
@@ -670,6 +717,9 @@ class CompilerSession {
         if (data != null && data.length > 0) {
             final first = Fields.string(data[0], 'message');
             if (first != null) return first;
+            // (a word alone: `Interrupted`, for a check that gave way)
+            final word = Fields.asString(data[0]);
+            if (word != null) return word;
         }
         final message = Fields.string(error, 'message');
         return message != null ? message : 'Unknown error';

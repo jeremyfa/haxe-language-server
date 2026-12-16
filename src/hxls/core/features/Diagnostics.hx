@@ -68,7 +68,131 @@ class Diagnostics {
         server.compiler.onStateChange.push(() -> {
             // Once the compiler is ready, and again once its cache is, since everything it tells may have changed
             if (server.compiler.isReady()) refreshAll();
+            // The whole project is checked once its cache is built, and again each time it is built anew
+            final compiler = server.compiler;
+            if (!compiler.isReady() || !compiler.cacheBuilt) projectChecked = false;
+            else if (!projectChecked && !compiler.cacheFailed) {
+                projectChecked = true;
+                checkProject(GLOBAL_DELAY);
+            }
         });
+        // Saved: the person is done with the file, what it changed elsewhere is looked for
+        server.documents.onSave.push(document -> if (concerns(document)) checkProject(GLOBAL_DELAY));
+    }
+
+    /// The whole project
+
+    /** How long after a save, or after the cache was built, the whole project is checked. */
+    static inline final GLOBAL_DELAY:Float = 0.5;
+
+    /** How long a check that gave way to another request waits before it is tried again, once nothing is asked. */
+    static inline final GLOBAL_RETRY:Float = 1.0;
+
+    /**
+     * Two passes: the first types again the files that changed. When what one
+     * of them shows to the others changed, the files that depend on it are
+     * stale once that pass is in the cache, and the second one types them.
+     * It is the long one: the compiler gives it up as soon as another request
+     * comes, and it is tried again once nothing is asked.
+     */
+    static inline final GLOBAL_PASSES:Int = 2;
+
+    var projectChecked:Bool = false;
+
+    var globalPasses:Int = 0;
+
+    var globalRunning:Bool = false;
+
+    var globalWaiting:Null<Cancel> = null;
+
+    var globalTold:Bool = false;
+
+    /** The files the last check published something for: cleared when the next one finds nothing there. */
+    var globalFiles:Map<String, Bool> = new Map();
+
+    /** Checks the whole project in `delay` seconds, from its first pass: a check under way starts over once it is over. */
+    public function checkProject(delay:Float):Void {
+        globalPasses = GLOBAL_PASSES;
+        scheduleGlobal(delay);
+    }
+
+    function scheduleGlobal(delay:Float):Void {
+        final waiting = globalWaiting;
+        globalWaiting = null;
+        if (waiting != null) waiting();
+        tellGlobal(true);
+        globalWaiting = server.loop.delay(delay, () -> {
+            globalWaiting = null;
+            runGlobal();
+        });
+    }
+
+    function runGlobal():Void {
+        // The one under way calls again when it is over
+        if (globalRunning) return;
+        final compiler = server.compiler;
+        if (!compiler.isReady() || !compiler.cacheBuilt || compiler.cacheFailed || !compiler.supports(METHOD)
+            || server.config.displayArguments == null || !server.config.user.enableDiagnostics) {
+            globalPasses = 0;
+            tellGlobal(false);
+            return;
+        }
+        // Something is asked: what is asked goes first
+        if (!compiler.idle()) {
+            scheduleGlobal(GLOBAL_RETRY);
+            return;
+        }
+        globalRunning = true;
+        final params:Any = {};
+        compiler.call(new HaxeRequestMethod<Any, Response<Any>>(METHOD), params, { priority: Idle, interruptible: true }, result -> {
+            globalRunning = false;
+            handleGlobalReply(result);
+            globalPasses--;
+            if (globalPasses > 0) scheduleGlobal(0);
+            else tellGlobal(false);
+        }, error -> {
+            globalRunning = false;
+            if (error.message == 'Interrupted') {
+                // It gave way to a request: once nothing is asked, it is tried again
+                scheduleGlobal(GLOBAL_RETRY);
+                return;
+            }
+            if (!error.cancelled) server.log('The check of the whole project failed: ${error.message}');
+            globalPasses = 0;
+            tellGlobal(false);
+        });
+    }
+
+    /**
+     * Publishes what the check found for each file of the project. An open
+     * file is left to its own diagnostics, asked with its text.
+     */
+    function handleGlobalReply(result:Null<Any>):Void {
+        final told = Fields.asArray(result);
+        final entries:Array<Any> = told != null ? told : [];
+        final seen:Map<String, Bool> = new Map();
+        for (entry in entries) {
+            final file = Fields.string(entry, 'file');
+            if (file == null || !inWorkspace(file)) continue;
+            final uri = Uri.normalize(Uri.fromPath(file));
+            if (server.documents.get(uri) != null) continue;
+            final list = Fields.array(entry, 'diagnostics');
+            final converted:Array<PublishedDiagnostic> = [for (raw in relevant(list != null ? list : [])) convert(raw, null)];
+            if (converted.length == 0) continue;
+            seen.set(uri, true);
+            publish(uri, converted);
+        }
+        for (uri in globalFiles.keys()) {
+            if (!seen.exists(uri) && server.documents.get(uri) == null) clear(uri);
+        }
+        globalFiles = seen;
+    }
+
+    /** Tells the client whether a check of the whole project is under way (or waits to be tried again). */
+    function tellGlobal(running:Bool):Void {
+        if (running == globalTold) return;
+        globalTold = running;
+        server.protocol.sendNotification(hxls.core.Server.GlobalDiagnosticsNotification, { running: running });
     }
 
     /** Asks again for every open document. */
