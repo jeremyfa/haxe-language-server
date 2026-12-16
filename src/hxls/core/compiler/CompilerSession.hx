@@ -136,6 +136,17 @@ class CompilerSession {
      */
     public var cacheProblem(default, null):Null<String> = null;
 
+    /**
+     * The first line of what the compiler said about a place in a source
+     * file (`File.hx:12: characters 4-9 : ...`), when the build of the cache
+     * failed because of the code: the compiler holds nothing of the project
+     * until it is fixed. Null otherwise.
+     */
+    public var cacheError(default, null):Null<String> = null;
+
+    /** Whether the last build of the cache failed: it is tried again by `retryCache`. */
+    public var cacheFailed(default, null):Bool = false;
+
     public var onStateChange:Array<() -> Void> = [];
 
     /** A piece of work of the session starts (`title`) or ends (null): for a progress shown to the user. */
@@ -207,6 +218,8 @@ class CompilerSession {
         methods = [];
         cacheBuilt = false;
         cacheProblem = null;
+        cacheError = null;
+        cacheFailed = false;
         seen.clear();
         if (state != Stopped) setState(Stopped);
     }
@@ -405,11 +418,42 @@ class CompilerSession {
             call(new HaxeRequestMethod<Any, Response<Any>>('server/readClassPaths'), null, { priority: Idle }, _ -> done(), _ -> done());
         }, error -> {
             if (!error.cancelled) {
-                onLog('The cache could not be built, fix the errors and restart the server:\n${error.message}');
-                if (started == generation) cacheProblem = projectProblem(error.message);
+                onLog('The cache could not be built, it is tried again when a file is saved:\n${error.message}');
+                if (started == generation) {
+                    cacheProblem = projectProblem(error.message);
+                    cacheError = cacheProblem == null ? codeProblem(error.message) : null;
+                    cacheFailed = true;
+                }
             }
             done();
         });
+    }
+
+    /**
+     * Builds the cache again after it failed: a file was saved (`saved`, its
+     * path), the error may be fixed. The compiler forgets that file first,
+     * since a file written twice in the same second looks unchanged to it.
+     * Nothing is done while the cache is fine or being built.
+     */
+    public function retryCache(?saved:String):Void {
+        if (!cacheFailed || !cacheBuilt || state != Ready) return;
+        if (saved != null) forget(saved);
+        cacheFailed = false;
+        cacheBuilt = false;
+        cacheProblem = null;
+        cacheError = null;
+        for (listener in onStateChange.copy()) listener();
+        buildCache(generation);
+    }
+
+    /** The first line of what the compiler said that is about a place in a source file, or null. */
+    public static function codeProblem(message:String):Null<String> {
+        final located = ~/\.hx:[0-9]+:/;
+        for (line in message.split('\n')) {
+            final text = StringTools.trim(line);
+            if (located.match(text)) return text;
+        }
+        return null;
     }
 
     /**

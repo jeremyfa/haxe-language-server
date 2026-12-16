@@ -44,6 +44,13 @@ typedef ServerStatus = {
 
     /** The version of the compiler, once known. */
     var ?haxeVersion:String;
+
+    /**
+     * With `ready`: the first error the compiler gave about the code when it
+     * could not read the project (`File.hx:12: characters 4-9 : ...`). It is
+     * read again when a file is saved.
+     */
+    var ?cacheError:String;
 }
 
 /**
@@ -156,6 +163,8 @@ class Server {
         compiler.onProblem = message -> showMessage(MessageType.Error, message);
         compiler.onProgress = title -> showCompilerProgress(title);
         compiler.onStateChange.push(onCompilerStateChange);
+        // A project the compiler could not read is read again once a file is saved: the error may be fixed
+        documents.onSave.push(document -> compiler.retryCache(document.path));
 
         protocol.onRequest(InitializeRequest.type, onInitialize);
         protocol.onNotification(InitializedNotification.type, _ -> {
@@ -395,6 +404,7 @@ class Server {
                 : { state: compiler.cacheBuilt ? 'ready' : 'cache' };
             case Failed(message): { state: 'failed', message: message };
         }
+        if (compiler.state == Ready && compiler.cacheBuilt && compiler.cacheError != null) status.cacheError = compiler.cacheError;
         if (compiler.versionText != '') status.haxeVersion = compiler.versionText;
         protocol.sendNotification(StatusNotification, status);
     }
