@@ -91,6 +91,12 @@ class Server {
     public static inline final GlobalDiagnosticsNotification = new jsonrpc.Types.NotificationType<{running:Bool}>('haxe/globalDiagnostics');
 
     /** Sent to the client when the state of the compiler changes. */
+    /** The client wants a `haxe/requestDone` for each request the compiler answers, or no longer. */
+    public static inline final TraceRequests = new jsonrpc.Types.NotificationType<{on:Bool}>('haxe/traceRequests');
+
+    /** A request the compiler answered, while the client traces them: the file is null and the line 0 when it is about none. */
+    public static inline final RequestDoneNotification = new jsonrpc.Types.NotificationType<{label:String, ?file:String, line:Int, seconds:Float, failed:Bool}>('haxe/requestDone');
+
     public static inline final StatusNotification = new jsonrpc.Types.NotificationType<ServerStatus>('haxe/serverStatus');
 
     public final backend:Backend;
@@ -166,7 +172,7 @@ class Server {
         loop.onError = error -> backend.log('Uncaught: ${error.message}\n${error.stack}');
 
         compiler = new CompilerSession(backend, loop, config);
-        compiler.onLog = text -> log(text);
+        compiler.onLog = (text, level) -> log(text, level);
         compiler.onProblem = message -> showMessage(MessageType.Error, message);
         compiler.onProgress = title -> showCompilerProgress(title);
         compiler.onStateChange.push(onCompilerStateChange);
@@ -194,6 +200,13 @@ class Server {
         protocol.onNotification(DidSaveTextDocumentNotification.type, params -> documents.didSave(params));
         protocol.onNotification(DidChangeWatchedFilesNotification.type, onDidChangeWatchedFiles);
         protocol.onNotification(RunGlobalDiagnostics, _ -> diagnostics.checkProject(0));
+        protocol.onNotification(TraceRequests, params -> {
+            compiler.onRequestDone = params != null && params.on ? (label, path, line, seconds, failed) -> {
+                final told:{label:String, ?file:String, line:Int, seconds:Float, failed:Bool} = { label: label, line: line, seconds: seconds, failed: failed };
+                if (path != null) told.file = path;
+                protocol.sendNotification(RequestDoneNotification, told);
+            } : null;
+        });
         protocol.onNotification(DidChangeConfigurationNotification.type, params -> {
             final hintsBefore = haxe.Json.stringify(config.user?.inlayHints);
             config.readSettings(params.settings);
@@ -438,13 +451,13 @@ class Server {
         protocol.sendProgress(WorkDoneProgress.type, token, ({ kind: Begin, title: 'Haxe: $title...' } : WorkDoneProgressBegin));
     }
 
-    /** A line for the log of the client. */
-    public function log(text:String):Void {
+    /** A line for the log of the client, with its level (`MessageType`: 1 an error, 2 a warning, 3 an information, 4 a plain line). */
+    public function log(text:String, level:Int = 4):Void {
         if (clientCapabilities == null) {
             backend.log(text);
             return;
         }
-        protocol.sendNotification(LogMessageNotification.type, { type: MessageType.Log, message: text });
+        protocol.sendNotification(LogMessageNotification.type, { type: (cast level : MessageType), message: text });
     }
 
     /** Something the client shows to the user. */

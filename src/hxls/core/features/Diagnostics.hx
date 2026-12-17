@@ -146,10 +146,14 @@ class Diagnostics {
         final params:Any = {};
         compiler.call(new HaxeRequestMethod<Any, Response<Any>>(METHOD), params, { priority: Idle, interruptible: true }, result -> {
             globalRunning = false;
-            handleGlobalReply(result);
+            final errors = handleGlobalReply(result);
             globalPasses--;
             if (globalPasses > 0) scheduleGlobal(0);
-            else tellGlobal(false);
+            else {
+                server.log('Check of the whole project: ' + (errors.errors == 0 ? 'no errors'
+                    : errors.errors + (errors.errors == 1 ? ' error' : ' errors') + ' in ' + errors.files + (errors.files == 1 ? ' file' : ' files')), 3);
+                tellGlobal(false);
+            }
         }, error -> {
             globalRunning = false;
             if (error.message == 'Interrupted') {
@@ -157,7 +161,7 @@ class Diagnostics {
                 scheduleGlobal(GLOBAL_RETRY);
                 return;
             }
-            if (!error.cancelled) server.log('The check of the whole project failed: ${error.message}');
+            if (!error.cancelled) server.log('The check of the whole project failed: ${error.message}', 2);
             globalPasses = 0;
             tellGlobal(false);
         });
@@ -167,16 +171,23 @@ class Diagnostics {
      * Publishes what the check found for each file of the project. An open
      * file is left to its own diagnostics, asked with its text.
      */
-    function handleGlobalReply(result:Null<Any>):Void {
+    function handleGlobalReply(result:Null<Any>):{errors:Int, files:Int} {
         final told = Fields.asArray(result);
         final entries:Array<Any> = told != null ? told : [];
         final seen:Map<String, Bool> = new Map();
+        // The errors found in the project, open files included, for the log
+        var errors = 0;
+        var files = 0;
         for (entry in entries) {
             final file = Fields.string(entry, 'file');
             if (file == null || !inWorkspace(file)) continue;
+            final list = Fields.array(entry, 'diagnostics');
+            var inFile = 0;
+            for (raw in relevant(list != null ? list : [])) if (Fields.int(raw, 'severity', -1) == 1) inFile++;
+            errors += inFile;
+            if (inFile > 0) files++;
             final uri = Uri.normalize(Uri.fromPath(file));
             if (server.documents.get(uri) != null) continue;
-            final list = Fields.array(entry, 'diagnostics');
             final converted:Array<PublishedDiagnostic> = [for (raw in relevant(list != null ? list : [])) convert(raw, null)];
             if (converted.length == 0) continue;
             seen.set(uri, true);
@@ -186,6 +197,7 @@ class Diagnostics {
             if (!seen.exists(uri) && server.documents.get(uri) == null) clear(uri);
         }
         globalFiles = seen;
+        return { errors: errors, files: files };
     }
 
     /** Tells the client whether a check of the whole project is under way (or waits to be tried again). */

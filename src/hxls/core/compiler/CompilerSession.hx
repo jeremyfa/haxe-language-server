@@ -67,6 +67,9 @@ typedef RequestOptions = {
      * `Interrupted` when the compiler gave it up.
      */
     var ?interruptible:Bool;
+
+    /** The line of `file` the request is about, from 1, told when the request is traced. */
+    var ?line:Int;
 }
 
 typedef FileRevision = {
@@ -93,6 +96,12 @@ private class Request {
     public var file:Null<FileRevision> = null;
 
     public var interruptible:Bool = false;
+
+    /** The line of the file the request is about, from 1, or 0. */
+    public var line:Int = 0;
+
+    /** When it was sent to the compiler, from `backend.now()`, or -1. */
+    public var sentAt:Float = -1;
 
     public function new(label:String, args:Array<String>, stdin:Null<String>, priority:Priority, resolve:(data:String) -> Void,
             reject:(error:CompilerError) -> Void) {
@@ -163,7 +172,16 @@ class CompilerSession {
     public var onProgress:(title:Null<String>) -> Void = _ -> {};
 
     /** Something for the log. */
-    public var onLog:(text:String) -> Void = _ -> {};
+    /** A line for the log of the client, with its level: 1 for an error, 2 a warning, 3 an information, 4 a plain line. */
+    public var onLog:(text:String, level:Int) -> Void = (_, _) -> {};
+
+    /**
+     * Told of each request the compiler answered, when set: what was asked,
+     * the file and the line it is about (or null and 0), how long it took,
+     * and whether it failed. Requests that only make the compiler forget a
+     * file are left out.
+     */
+    public var onRequestDone:Null<(label:String, path:Null<String>, line:Int, seconds:Float, failed:Bool) -> Void> = null;
 
     /** Something the user has to see. */
     public var onProblem:(message:String) -> Void = _ -> {};
@@ -243,7 +261,7 @@ class CompilerSession {
     }
 
     public function restart(reason:String):Void {
-        onLog('The compiler is restarted: $reason');
+        onLog('The compiler is restarted: $reason', 4);
         crashes = 0;
         start();
     }
@@ -271,6 +289,7 @@ class CompilerSession {
         if (running != null) running.kill();
         onProgress(null);
         dropRequests(message);
+        onLog(message, 1);
         setState(Failed(message));
         onProblem(message);
     }
@@ -372,7 +391,7 @@ class CompilerSession {
             // over a socket it does it by slices, and answers a request that comes meanwhile
             case _: true;
         }
-        onLog('Starting Haxe $versionText (${config.haxePath}) over ' + (useSocket ? 'a socket' : 'standard input and output'));
+        onLog('Starting Haxe $versionText (${config.haxePath}) over ' + (useSocket ? 'a socket' : 'standard input and output'), 4);
         connection = new CompilerConnection(backend, config.haxePath, config.serverArguments, useSocket, {
             onOpen: () -> {
                 // The connection may open before its constructor returns
@@ -384,7 +403,7 @@ class CompilerSession {
                 });
             },
             onMessage: message -> if (started == generation) answered(message),
-            onLog: text -> if (started == generation) onLog(text),
+            onLog: text -> if (started == generation) onLog(text, 4),
             onExit: reason -> if (started == generation) exited(reason)
         });
     }
@@ -412,7 +431,7 @@ class CompilerSession {
                 print: { completion: config.printCompletion, reusing: config.printReusing },
                 legacyCompletion: false
             }, { priority: Startup }, _ -> then(), error -> {
-                if (!error.cancelled) onLog('server/configure failed: ${error.message}');
+                if (!error.cancelled) onLog('server/configure failed: ${error.message}', 2);
                 then();
             });
         }, error -> {
@@ -426,6 +445,8 @@ class CompilerSession {
         final display = config.displayArguments;
         if (cacheBuilt || display == null) return;
         onProgress('Building Cache');
+        final since = backend.now();
+        onLog('Reading the project', 4);
         var args = cwdArguments().concat(['--no-output', '--each', '--no-output']);
         if (major < 5) args = args.concat(['-D', 'message.no-color']);
         final done = () -> {
@@ -436,6 +457,7 @@ class CompilerSession {
         };
         run('cache build', args.concat(display), { priority: Idle }, _ -> {
             if (started != generation) return;
+            onLog('The project was read in ' + seconds(backend.now() - since), 3);
             if (!supports('server/readClassPaths')) {
                 done();
                 return;
@@ -444,7 +466,6 @@ class CompilerSession {
             call(new HaxeRequestMethod<Any, Response<Any>>('server/readClassPaths'), null, { priority: Idle }, _ -> done(), _ -> done());
         }, error -> {
             if (!error.cancelled) {
-                onLog('The cache could not be built, it is tried again when a file is saved:\n${error.message}');
                 if (started == generation) {
                     cacheProblem = projectProblem(error.message);
                     final located = cacheProblem == null ? codeProblem(error.message) : null;
@@ -453,6 +474,10 @@ class CompilerSession {
                     cacheError = located != null && stopsReading(error.message, located, display.concat(hxmlArguments)) ? located : null;
                     cacheFailed = true;
                 }
+                if (cacheProblem != null || cacheError != null || started != generation)
+                    onLog('The project could not be read, it is read again when a file is saved:\n${error.message}', 1);
+                else
+                    onLog('The project was read in ' + seconds(backend.now() - since) + ', with errors in its code', 3);
             }
             done();
         });
@@ -541,7 +566,7 @@ class CompilerSession {
         readyAt = -1;
         crashes++;
         if (crashes < MAX_CRASHES) {
-            onLog('$reason. It is started again.' + (words != '' ? '\n$words' : ''));
+            onLog('$reason. It is started again.' + (words != '' ? '\n$words' : ''), 1);
             start();
             return;
         }
@@ -578,6 +603,7 @@ class CompilerSession {
         if (options != null) {
             request.file = options.file;
             request.interruptible = options.interruptible == true;
+            if (options.line != null) request.line = options.line;
         }
         if (token != null) {
             token.onCancel(() -> {
@@ -639,6 +665,7 @@ class CompilerSession {
     }
 
     function send(connection:CompilerConnection, request:Request):Void {
+        request.sentAt = backend.now();
         if (backend.env('HXLS_TRACE') != null) backend.log('-> ' + request.args.join(' ').substr(0, 500));
         connection.send(CompilerFraming.encode(request.args, request.stdin));
     }
@@ -655,7 +682,7 @@ class CompilerSession {
             for (line in message.split('\n')) {
                 switch StringTools.fastCodeAt(line, 0) {
                     case 1:
-                        onLog('Haxe print:\n' + StringTools.replace(line.substr(1), '\x01', '\n'));
+                        onLog('Haxe print:\n' + StringTools.replace(line.substr(1), '\x01', '\n'), 4);
                     case 2:
                         failed = true;
                     case _:
@@ -664,6 +691,11 @@ class CompilerSession {
                 }
             }
             final text = StringTools.trim(data.toString());
+            final told = onRequestDone;
+            if (told != null && request.label != 'server/invalidate' && request.sentAt >= 0) {
+                final file = request.file;
+                told(request.label, file != null ? file.path : null, request.line, backend.now() - request.sentAt, failed);
+            }
             try {
                 if (failed) request.reject(new CompilerError(text));
                 else request.resolve(text);
@@ -691,7 +723,7 @@ class CompilerSession {
     public function call<P, R>(method:HaxeRequestMethod<P, Response<R>>, params:Null<P>, ?options:RequestOptions, resolve:(result:R) -> Void,
             reject:(error:CompilerError) -> Void):Void {
         final name:String = method;
-        run(name, methodArguments(name, params), options, data -> {
+        run(name, methodArguments(name, params), withLine(options, params), data -> {
             if (data == '') {
                 // A compiler that has nothing to tell answers nothing at all
                 final nothing:Any = name == 'display/diagnostics' ? ([] : Array<Any>) : null;
@@ -733,6 +765,39 @@ class CompilerSession {
         seen.remove(path);
         if (!isReady() || !supports('server/invalidate')) return;
         call(new HaxeRequestMethod<Any, Response<Any>>('server/invalidate'), { file: path }, _ -> {}, _ -> {});
+    }
+
+    /** A duration as the log tells it: `0.06 s`, `8.1 s`. */
+    public static function seconds(value:Float):String {
+        final digits = value < 1 ? 100 : 10;
+        return Std.string(Math.round(value * digits) / digits) + ' s';
+    }
+
+    /**
+     * The options of a request, with the line its offset is at in the text
+     * of the file it comes with (in its parameters or as the standard input):
+     * the trace of the requests tells it. They are left as they are when
+     * there is no text or no offset.
+     */
+    static function withLine(options:Null<RequestOptions>, params:Null<Any>):Null<RequestOptions> {
+        if (params == null) return options;
+        final offset = Fields.int(params, 'offset', -1);
+        if (offset < 0) return options;
+        final contents = Fields.string(params, 'contents');
+        final text:Null<String> = contents != null ? contents : (options != null ? options.stdin : null);
+        if (text == null) return options;
+        var line = 1;
+        final end = offset < text.length ? offset : text.length;
+        for (i in 0...end) if (StringTools.fastCodeAt(text, i) == '\n'.code) line++;
+        if (options == null) return { line: line };
+        return {
+            token: options.token,
+            priority: options.priority,
+            stdin: options.stdin,
+            file: options.file,
+            interruptible: options.interruptible,
+            line: line
+        };
     }
 
     function methodArguments(name:String, params:Null<Any>):Array<String> {
