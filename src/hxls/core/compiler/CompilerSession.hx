@@ -475,7 +475,7 @@ class CompilerSession {
                     cacheFailed = true;
                 }
                 if (cacheProblem != null || cacheError != null || started != generation)
-                    onLog('The project could not be read, it is read again when a file is saved:\n${error.message}', 1);
+                    onLog('The project could not be read, it is read again when a file is saved:\n${error.message}', 2);
                 else
                     onLog('The project was read in ' + seconds(backend.now() - since) + ', with errors in its code', 3);
             }
