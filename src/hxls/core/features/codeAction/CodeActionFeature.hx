@@ -45,6 +45,7 @@ class CodeActionFeature {
 
         registerContributor(new ExtractVarFeature(server));
         registerContributor(new ExtractConstantFeature(server));
+        registerContributor(new TextRefactorsFeature(server));
         registerContributor(new DiagnosticsCodeActionFeature(server));
     }
 
