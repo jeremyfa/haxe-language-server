@@ -15,6 +15,7 @@ import hxls.core.features.Navigation;
 import hxls.core.features.SelectionRangeFeature;
 import hxls.core.features.SignatureHelpFeature;
 import hxls.core.features.WorkspaceSymbolsFeature;
+import hxls.core.features.MoveFilesFeature;
 import hxls.core.features.codeAction.CodeActionFeature;
 import hxls.core.features.documentSymbols.DocumentSymbolsFeature;
 import hxls.core.features.foldingRange.FoldingRangeFeature;
@@ -227,6 +228,7 @@ class Server {
         formatting = new FormattingFeature(this);
         new DocumentSymbolsFeature(this);
         new WorkspaceSymbolsFeature(this);
+        new MoveFilesFeature(this);
         new SelectionRangeFeature(this);
     }
 
@@ -354,7 +356,13 @@ class Server {
                 full: true,
                 range: true
             },
-            colorProvider: true
+            colorProvider: true,
+            workspace: {
+                fileOperations: {
+                    // A Haxe file that moves keeps its package and the imports that name it right
+                    willRename: { filters: [{ pattern: { glob: '**/*.hx', matches: languageServerProtocol.protocol.FileOperations.FileOperationPatternKind.file } }] }
+                }
+            }
         };
     }
 

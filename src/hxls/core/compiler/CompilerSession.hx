@@ -356,7 +356,7 @@ class CompilerSession {
     }
 
     /** What the hxml files of the display arguments hold, read at the start (`readHxmlFiles`). */
-    var hxmlArguments:Array<String> = [];
+    public var hxmlArguments(default, null):Array<String> = [];
 
     static function parse(text:String):Int {
         final value = Std.parseInt(text);

@@ -12,11 +12,13 @@ class TestMain {
         runner.addCase(new hxls.LspFramingTest());
         runner.addCase(new hxls.ServerTest());
         runner.addCase(new hxls.DocumentTest());
+        runner.addCase(new hxls.MoveFilesTest());
         runner.addCase(new hxls.UriTest());
         runner.addCase(new hxls.CompilerFramingTest());
         runner.addCase(new hxls.e2e.DiagnosticsTest());
         runner.addCase(new hxls.e2e.ProjectReadTest());
         runner.addCase(new hxls.e2e.GlobalCheckTest());
+        runner.addCase(new hxls.e2e.MoveFilesE2ETest());
         runner.addCase(new hxls.e2e.CompilerMethodsTest());
         runner.addCase(new hxls.e2e.InteractionTest());
         runner.addCase(new hxls.e2e.NavigationTest());
